@@ -1,5 +1,7 @@
 """Jarvis wake -> converse -> interruptible final playback -> standby."""
 import json
+from array import array
+import wave
 import os
 from pathlib import Path
 import queue
@@ -10,13 +12,32 @@ import tempfile
 import threading
 import time
 
+from project_a_llm.voice_capture import load_settings
 from project_a_llm.jarvis_microphones import capture_input
 from project_a_llm.chat_identity import DEFAULT_ASSISTANT_NAME, assistant_introduction
+from project_a_llm.chat_core import END_VOICE_REPLY
+from project_a_llm.inventory import traditional
 from project_a_llm.jarvis_tts import (
     TtsSynthesizer, clean_spoken_text, load_tts_settings, split_speech_segments,
 )
 
 ASR_PYTHON = "/home/ktliu/MakeNTU/emotion_robot_controller/voice_stt_remote/windows_desktop_server_bundle/.venv/bin/python"
+
+
+def speech_levels(path):
+    """Return one peak per 40 ms of local PCM16 playback, without exposing audio."""
+    levels = []
+    try:
+        with wave.open(str(path), "rb") as audio:
+            if audio.getsampwidth() != 2:
+                return []
+            frames = max(1, round(audio.getframerate() * .04))
+            while raw := audio.readframes(frames):
+                samples = array("h", raw)
+                levels.append(round(min(1, max(max(samples), -min(samples)) / 24000), 3))
+    except (OSError, EOFError, ValueError, wave.Error):
+        return []
+    return levels
 
 
 def normalize_utterance(text, keyword=DEFAULT_ASSISTANT_NAME):
@@ -26,7 +47,13 @@ def normalize_utterance(text, keyword=DEFAULT_ASSISTANT_NAME):
 
 
 def task_finished(text):
-    return bool(re.fullmatch(r"(?:好[的]?[,，\s]*)?(?:任務結束|結束任務|停止語音對話|結束語音對話)(?:[,，\s]*謝謝)?[。！!\s]*", text))
+    return bool(re.fullmatch(
+        r"(?:好(?:的|了)?[,，、\s]*)?"
+        r"(?:任務結束|任務完成(?:了)?|結束任務|結束工作|停止語音對話|結束語音對話|"
+        r"(?:那)?就(?:先)?這樣(?:就好|好了|吧)?|今天(?:先)?到這裡|到此為止|回到待機)"
+        r"(?:[,，、\s]*謝謝)?[。！!\s]*",
+        traditional(text).strip(),
+    ))
 
 
 class VoiceLoop:
@@ -39,9 +66,11 @@ class VoiceLoop:
         self.sid = None
         self.failure = None
         self.wake_name = DEFAULT_ASSISTANT_NAME
+        self.always_listen = False
         self.idle_seconds = float(os.getenv("PROJECT_A_VOICE_IDLE_SECONDS", "60"))
         self.status = dict(active=False, phase="off", text="", error="")
         self.tts = TtsSynthesizer()
+        self.playback = None
 
     def snapshot(self, sid):
         with self.lock:
@@ -49,6 +78,11 @@ class VoiceLoop:
                 return dict(active=False, phase="other_session" if self.status["active"] else "off",
                             text="", error="", tts=self.tts.status())
             result = dict(self.status, wake_name=self.wake_name, tts=self.tts.status())
+            result["playing"] = self.playback is not None
+            if self.playback is not None:
+                started, levels = self.playback
+                offset = int((time.monotonic() - started) / .04)
+                result["speech_levels"] = levels[offset:offset + 12]
             if "diagnostics" in result:
                 result["diagnostics"] = dict(result["diagnostics"],
                     age_seconds=round(time.monotonic()-self.telemetry_at, 1))
@@ -61,6 +95,11 @@ class VoiceLoop:
 
     def update(self, phase, **fields):
         with self.lock:
+            if phase == "transcript" and fields.get("text"):
+                self.status["last_transcript"] = fields["text"]
+                self.status["zero_signal"] = False
+            elif phase in ("recording", "processing"):
+                self.status["zero_signal"] = False
             self.status.update(phase=phase, **fields)
         self.node.voice_event(self.sid, phase, **fields)
 
@@ -74,7 +113,7 @@ class VoiceLoop:
             self.node.voice_event(self.sid, "wake", keyword=self.wake_name)
         return accepted
 
-    def start(self, sid, think, threshold=None, keyword=DEFAULT_ASSISTANT_NAME, microphone=''):
+    def start(self, sid, think, threshold=None, keyword=DEFAULT_ASSISTANT_NAME, microphone='', always_listen=False):
         with self.lock:
             if not isinstance(keyword, str) or not re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+){0,3}", keyword) or not 3 <= len(keyword) <= 40:
                 raise ValueError("目前使用英文喚醒模型：請輸入 3–40 字元、最多四個英文單字")
@@ -93,8 +132,10 @@ class VoiceLoop:
             self.sid, self.failure = sid, None
             self.wake_threshold = threshold
             self.wake_name = keyword
+            self.always_listen = bool(always_listen)
             self.stop_event, self.wake_event = threading.Event(), threading.Event()
-            self.status = dict(active=True, phase="loading_asr", text="", error="",
+            self.status = dict(active=True, phase="loading_asr", text="", last_transcript="",
+                               error="", zero_signal=False, always_listen=self.always_listen,
                                microphone=microphone, microphone_label=label)
             self.thread = threading.Thread(target=self.run, args=(python, think, source, label, capture_command), daemon=True)
             self.thread.start()
@@ -106,9 +147,20 @@ class VoiceLoop:
 
     def manual_wake(self, sid):
         with self.lock:
-            if sid != self.sid or not self.status["active"] or self.status["phase"] != "waiting_wake":
-                raise ValueError("請在目前語音會話的待機狀態使用")
-            self.on_wake()
+            if sid != self.sid or not self.status["active"]:
+                raise ValueError("請先啟用語音對話")
+            phase = self.status["phase"]
+            if phase in ("waiting_wake", "idle_timeout", "task_finished", "wake_ready"):
+                self.wake_event.set()
+                self.node.voice_event(self.sid, "wake", keyword=self.wake_name, manual=True)
+                return
+            if phase == "speaking_final" and self.status.get("interruptible", False):
+                self.on_wake()
+                return
+            if phase in ("listening", "recording", "awakened", "empty"):
+                # Already actively listening for speech!
+                return
+            raise ValueError("目前正在載入或處理中，請稍候")
 
     def command(self, **data):
         if self.worker and self.worker.poll() is None:
@@ -142,6 +194,16 @@ class VoiceLoop:
         self.tts.synthesize_to_file(text, wav_path)
         return not (self.stop_event.is_set() or (interruptible and self.wake_event.is_set()))
 
+    def play_segment(self, playback, path, interruptible):
+        levels = speech_levels(path)
+        with self.lock:
+            self.playback = (time.monotonic(), levels)
+        try:
+            return self.run_process(playback + [str(path)], interruptible=interruptible, timeout=180)
+        finally:
+            with self.lock:
+                self.playback = None
+
     def speak(self, text, phase="notice", interruptible=False):
         if self.stop_event.is_set():
             return False
@@ -166,7 +228,7 @@ class VoiceLoop:
                     wav = folder / "seg_0.wav"
                     if not self.synthesize_segment(segments[0], wav, interruptible):
                         return False
-                    return self.run_process(playback + [str(wav)], interruptible=interruptible, timeout=180)
+                    return self.play_segment(playback, wav, interruptible)
 
                 # Pipeline clause N+1 synthesis in background while playing clause N.
                 first_wav = folder / "seg_0.wav"
@@ -188,7 +250,7 @@ class VoiceLoop:
                         next_thread = threading.Thread(target=_prefetch, daemon=True)
                         next_thread.start()
 
-                    ok = self.run_process(playback + [str(cur_wav)], interruptible=interruptible, timeout=180)
+                    ok = self.play_segment(playback, cur_wav, interruptible)
                     if next_thread is not None:
                         next_thread.join(timeout=60)
                     if not ok:
@@ -211,6 +273,11 @@ class VoiceLoop:
                 self.update("awakened")
                 return True
         return False
+
+    def finish_conversation(self, text, source):
+        self.always_listen = False
+        self.update("task_finished", text=text, source=source, always_listen=False)
+        self.speak(END_VOICE_REPLY, "notice")
 
     def wait_for_answer(self, tid, stream_tts=False):
         started, announced = time.monotonic(), False
@@ -264,6 +331,10 @@ class VoiceLoop:
                         continue
                     if event.get("phase") == "telemetry":
                         self.telemetry(event)
+                    elif event.get("phase") == "wake_ready":
+                        # Internal stream initialization event; never queue it to overwrite awakened/listening phase!
+                        with self.lock:
+                            self.status["mic_stream_ready"] = True
                     elif event.get("phase") == "wake":
                         self.on_wake()
                     elif event.get("phase") == "error":
@@ -274,7 +345,16 @@ class VoiceLoop:
                 if not self.failure:
                     self.failure = "語音辨識程序已結束，請檢查終端日誌"
             threading.Thread(target=reader, daemon=True).start()
-            def receive(timeout=180):
+            def drain_stale():
+                while True:
+                    try:
+                        stale = events.get_nowait()
+                    except queue.Empty:
+                        break
+                    if stale.get("phase") == "error":
+                        events.put(stale)
+                        break
+            def receive(timeout=60):
                 deadline = time.monotonic()+timeout
                 while not self.stop_event.is_set():
                     if self.failure:
@@ -290,20 +370,35 @@ class VoiceLoop:
                     if phase in ("ready", "transcript", "empty"):
                         return phase, event
                 return "stopped", {}
-            if receive()[0] != "ready":
+            if receive(timeout=180)[0] != "ready":
                 return
-            self.speak("語音喚醒已開啟。", "notice")
-            while self.wait_for_wake():
+            # Start warming up audio capture stream while announcing startup notice.
+            self.command(op="wake", enabled=False)
+            if self.always_listen:
+                self.speak("連續對話已開啟，請直接說話。", "notice")
+            else:
+                self.speak("語音喚醒已開啟。", "notice")
+            while not self.stop_event.is_set():
+                drain_stale()
+                if not self.always_listen:
+                    if not self.wait_for_wake():
+                        break
+                else:
+                    self.update("awakened")
                 last_input = time.monotonic()
-                use_wake_buffer = True
+                use_wake_buffer = not self.always_listen
                 while not self.stop_event.is_set():
                     remaining = self.idle_seconds-(time.monotonic()-last_input)
-                    if remaining <= 0:
+                    if not self.always_listen and remaining <= 0:
                         self.update("idle_timeout")
                         break
-                    self.command(op="listen", timeout=min(15, remaining), use_wake_buffer=use_wake_buffer)
-                    use_wake_buffer = True
-                    phase, event = receive()
+                    listen_timeout = 12 if self.always_listen else min(12, max(2.0, remaining))
+                    drain_stale()
+                    capture = load_settings()
+                    self.command(op="listen", timeout=listen_timeout, use_wake_buffer=use_wake_buffer,
+                                 capture=capture)
+                    use_wake_buffer = False
+                    phase, event = receive(timeout=listen_timeout + capture["max_seconds"] + 45)
                     if phase in ("empty", "stopped"):
                         continue
                     text = normalize_utterance(event.get("text", ""), self.wake_name)
@@ -311,14 +406,16 @@ class VoiceLoop:
                         continue
                     last_input = time.monotonic()
                     if task_finished(text):
-                        self.update("task_finished", text=text)
-                        self.speak("好的，任務結束，已回到待機。", "notice")
+                        self.finish_conversation(text, "phrase")
                         break
                     tid = self.node.submit(self.sid, text, think, from_voice=True,
                                            speech_ended_at=event.get("speech_ended_at"))
                     self.update("processing", text=text)
                     turn = self.wait_for_answer(tid, stream_tts=True)
                     if turn is None:
+                        break
+                    if turn.get("end_voice_conversation"):
+                        self.finish_conversation(text, "model")
                         break
                     if turn.get("_interrupted_early"):
                         completed = False

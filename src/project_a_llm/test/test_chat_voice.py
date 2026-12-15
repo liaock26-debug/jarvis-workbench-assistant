@@ -5,6 +5,7 @@ import threading
 from types import SimpleNamespace
 import pytest
 from project_a_llm.chat_voice import VoiceLoop, normalize_utterance, task_finished
+from project_a_llm.chat_core import Ollama, run_turn
 
 
 def voice():
@@ -40,6 +41,44 @@ def test_name_prefix_and_task_end():
     assert task_finished("任務結束。")
     assert task_finished("好的，任務結束，謝謝。")
     assert not task_finished("任務結束是什麼意思？")
+
+@pytest.mark.parametrize("text", ["結束工作", "任務完成", "好，就這樣就好。", "好的，今天先到這裡。", "任务完成了"])
+def test_explicit_voice_close_phrases(text):
+    assert task_finished(text)
+
+
+@pytest.mark.parametrize("text", ["任務完成了嗎？", "先不要結束工作", "好，就這樣就好，另外幫我查筆在哪裡", "謝謝"])
+def test_open_conversation_phrases(text):
+    assert not task_finished(text)
+
+
+def test_model_can_end_a_voice_turn_without_using_workbench(monkeypatch):
+    model = Ollama("test")
+    monkeypatch.setattr(model, "ends_voice_conversation", lambda phrase: True)
+    monkeypatch.setattr(model, "stream", lambda *args: pytest.fail("A closed turn needs no second model call"))
+    group = run_turn(model, [], "目前沒有別的事情要請你處理了。", "", False,
+                     lambda *args: pytest.fail("Closing should not reach a workbench tool"),
+                     lambda *args, **kwargs: None, voice=True)
+    assert group[-1]["end_voice_conversation"] is True
+
+
+def test_explicit_close_disables_always_listening_and_allows_next_wake():
+    v = voice()
+    v.always_listen = True
+    spoken = []
+    v.speak = lambda text, *args: spoken.append(text)
+    v.finish_conversation("結束工作", "phrase")
+    assert not v.always_listen
+    assert not v.status["always_listen"]
+    assert v.status["phase"] == "task_finished"
+    assert spoken == ["好的，我回到待機。"]
+    def command(**data):
+        if data == {"op": "wake", "enabled": True}:
+            assert v.status["phase"] == "waiting_wake"
+            assert v.on_wake()
+    v.command = command
+    assert v.wait_for_wake()
+    assert v.status["phase"] == "awakened"
 
 
 def test_slow_model_announces_once():
@@ -127,3 +166,57 @@ def test_pipelined_multi_clause_stops_on_interruption():
         assert len(segments_played) == 1
     finally:
         os.environ.pop("PROJECT_A_TTS_SPLIT_CLAUSES", None)
+
+
+def test_manual_wake_supports_standby_recovery_and_playback_interruption():
+    v = voice()
+    for standby_phase in ("waiting_wake", "idle_timeout", "task_finished", "wake_ready"):
+        v.wake_event.clear()
+        v.status.update(active=True, phase=standby_phase)
+        v.manual_wake("s")
+        assert v.wake_event.is_set()
+
+    # Interruptible final speech can also be skipped/interrupted via button
+    v.wake_event.clear()
+    v.status.update(active=True, phase="speaking_final", interruptible=True)
+    v.manual_wake("s")
+    assert v.wake_event.is_set()
+
+    # Already listening is a safe no-op rather than an error
+    v.wake_event.clear()
+    v.status.update(active=True, phase="listening")
+    v.manual_wake("s")
+
+
+def test_last_transcript_and_zero_signal_tracking():
+    v = voice()
+    v.status.update(active=True, phase="listening", zero_signal=False, last_transcript="")
+    v.update("empty", max_rms=0.0, zero_signal=True)
+    assert v.snapshot("s")["zero_signal"] is True
+    v.update("transcript", text="我的筆在哪裡")
+    snap = v.snapshot("s")
+    assert snap["zero_signal"] is False
+    assert snap["last_transcript"] == "我的筆在哪裡"
+
+
+def test_face_playback_levels_are_local_to_session(tmp_path):
+    import wave
+    from array import array
+    from project_a_llm.chat_voice import speech_levels
+
+    wav = tmp_path / "segment.wav"
+    with wave.open(str(wav), "wb") as stream:
+        stream.setparams((1, 2, 16000, 0, "NONE", ""))
+        stream.writeframes(array("h", [0] * 640 + [-12000] * 640 + [30000] * 640).tobytes())
+    assert speech_levels(wav) == [0, .5, 1]
+    v = voice()
+
+    def play(*args, **kwargs):
+        current = v.snapshot("s")
+        assert current["playing"] and current["speech_levels"][-1] == 1
+        assert "speech_levels" not in v.snapshot("another")
+        return False
+
+    v.run_process = play
+    assert not v.play_segment(["paplay"], wav, True)
+    assert not v.snapshot("s")["playing"]

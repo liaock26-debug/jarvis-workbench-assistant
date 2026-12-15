@@ -6,6 +6,7 @@ import uuid
 from collections import Counter
 
 SCHEMA_VERSION = "1.0"
+DEFAULT_ACTION_TIMEOUT_SEC = 120
 PREFIX = "/project_a/arm/v1"
 LEGACY_COMMAND_TOPIC = "/project_a/arm/command"
 
@@ -226,7 +227,7 @@ def validate_message(data, control=False, *, allow_retrieve=False, enforce_zones
             cleaned.append(oid)
         out["object_ids"] = cleaned
     if not control:
-        require_finite(out.get("timeout_sec", 60), 1, 300, "timeout_sec")
+        require_finite(out.get("timeout_sec", DEFAULT_ACTION_TIMEOUT_SEC), 1, 300, "timeout_sec")
         user_id = out.get("user_id", "")
         if not isinstance(user_id, str) or len(user_id) > 64:
             raise ProtocolError("INVALID_REQUEST", "Invalid user_id")
@@ -241,7 +242,7 @@ def build_command(
     source_location=None,
     target_location=None,
     object_ids=None,
-    timeout_sec=60,
+    timeout_sec=DEFAULT_ACTION_TIMEOUT_SEC,
     user_id="",
     request_id=None,
     sent_at=None,

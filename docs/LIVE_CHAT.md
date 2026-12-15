@@ -6,19 +6,22 @@
 
 獨立聲紋／方向模擬 Topic 與對話整合方式見 [SPEAKER_IDENTITY.md](SPEAKER_IDENTITY.md)。預設為手動選人。可在主控台切換身分來源，或以 `speaker_source:=mock`、`voice_detect` 指定外部觀測。
 
-連續對話節點為 `/workbench_chat`，`/workbench_agent` 提供單次指令相容入口。控制室入口 **http://localhost:8765**，內嵌 Jarvis 對話與 API 監控；獨立監控仍可從 **http://localhost:8767** 開啟。
+連續對話節點為 `/workbench_chat`，`/workbench_agent` 提供單次指令相容入口。控制室入口 **http://localhost:8765**，透過同埠代理 `/ui/chat/` 與 `/ui/arm/` 內嵌 Jarvis 對話與 3D 手臂畫面（自動避開 Windows Hyper-V 保留埠段阻擋）。
 
-新版承接舊輸入／結果 Topic，提供自然對話、上下文、資料庫查詢、語音喚醒及可打斷的最終朗讀。新版已加入拿取、放置、歸位、清理桌面、設定歸位規則與位置登記，沿用既有 Inventory 與手臂 Topic。語音喚醒不是身分驗證；執行動作前須選擇使用者。
+新版承接舊輸入／結果 Topic，提供自然對話、上下文、資料庫查詢、開始前 **3 秒麥克風錄音回放測試**（`/api/voice/test`）、語音喚醒（或勾選「免喚醒詞直接連續對話」）、醒目的即時語音狀態燈號橫幅，以及可打斷的最終朗讀。新版已整合機械手臂控制（預設關閉串聯，可於主控台一鍵開啟）。語音喚醒不是身分驗證；執行動作前須選擇使用者。
 
 ## 操作方式
 
-1. 執行副本示範後，確認「資料庫狀態」、「3D 手臂模擬」與「Jarvis 對話 Agent」在線。手動啟動時，請選用資料庫狀態的「3D 手臂連動」。
-2. 在內嵌 Jarvis 面板選「員工A U_A」，按「開始新對話」，再按「啟用語音喚醒」。等待載入完成。
-3. 待機時說 **Jarvis**，短暫停頓，畫面顯示聆聽後再說「我的筆在哪裡？」。問題說完停頓約 0.9 秒即可，不必按錄音鍵。
-4. 回答播完會自動續聽，可追問「那它的預設歸位位置呢？」。
-5. **最終答案朗讀中**，再次說目前的喚醒詞。助理會停止原本的播報，接著說「怎麼了？」並開始聽。聽完提示再說新問題。處理中的等待提示暫停喚醒偵測。
-6. 說「任務結束」（也接受「結束任務」「結束語音對話」），或約 60 秒沒有有效輸入，會回到只偵測名字的待機狀態。
-7. 按「關閉麥克風」才會完全關閉音訊程序；待機仍需收音以偵測名字。頁面重整不會自行關掉後端麥克風。
+1. 執行 `python3 scripts/chat_demo.py` 後開啟 http://localhost:8765，確認「資料庫狀態」與「Jarvis 對話 Agent」在線（需要操控機械手臂時，於主控台上方開啟「機械手臂串聯」或啟動「3D 手臂模擬」）。
+2. **開始前先測麥克風**：在 Jarvis 面板選擇麥克風（建議優先使用 **`目前預設 · RDPSource（推薦）`**），點擊 **「🎙️ 測試麥克風（3 秒錄音回放）」** 並對麥克風說一句話；確認顯示 `✅ 收音正常` 並能從播放器聽見自己的聲音（若選到全 0 靜音或無串流的虛擬／停用裝置會直接紅燈警告）。
+3. 在 Jarvis 面板選「員工A U_A」（或勾選略過聲紋測試），按「啟用語音對話」（若不想每次喊喚醒詞，可先勾選 **「免喚醒詞直接連續對話」**）。
+4. 觀察醒目狀態面板：
+   - **🟡 待機中**：請說喚醒詞 **Jarvis**，或直接點 **「⏭️ 立即開始說話（跳過喚醒）」**。
+   - **🟢 現在請直接說話！**：麥克風正在聆聽，直接說出問題（如「我的筆在哪裡？」）。
+   - **🔴 已偵測到你的聲音 — 正在收音中…**：說完停頓達句尾等待時間（預設 1.5 秒）自動結束收音，進入 **🟣 語音轉文字辨識中** → **🔵 模型思考中**（面板即時顯示 `📝 最新語音轉文字`）。
+5. **🔊 正在語音回答中**：回答播完會自動變回 **🟢 現在請直接說話！** 讓你直接追問；朗讀途中也可喊喚醒詞或點 **「⏹ 打斷朗讀並開始說話」** 插話。
+6. 說「結束工作」「任務完成」「好，就這樣就好」等收尾語句，Jarvis 會簡短確認並回到喚醒詞待機。其他明確的收尾說法可由模型判斷。詢問「任務完成了嗎？」、道謝或接著交辦工作會繼續對話。開啟免喚醒詞模式時，主動結束同樣會切回喚醒待機。喚醒模式下，約 60 秒沒有有效輸入也會回待機。
+7. 按「關閉麥克風」才會完全關閉音訊程序。
 
 使用英文發音 Jarvis 或 Hey Jarvis。名字辨識使用獨立的本機 KWS 模型，不讓 LLM 猜測是否喚醒。個人口音、噪音及外放回音仍需現場驗收；建議先用耳機。系統不具備完整聲學回音消除，朗讀時會將回答內的喚醒名字替換成「助理」，降低自我喚醒機會。
 
@@ -78,6 +81,12 @@ python3 scripts/setup_jarvis_voice.py
 
 系統另需 `pulseaudio-utils`（parec、paplay）、`icu-devtools`（uconv）、`ffmpeg`（EBU R128 `loudnorm` 響度正規化與防破音限幅）。WSLg 的 RDPSource 取得 Windows 預設麥克風，或可選 Windows WASAPI 裝置。預設透過常駐極速 Windows WinRT（優先 `Microsoft Zhiwei` 男聲）合成並正規化 WAV 交由 WSLg `paplay` 播放，打斷時終止播放程序；主控台「語音輸出設定」（`GET/POST /api/tts`）可即時調整語速（預設 `1.25x`）、目標響度 LUFS、增益 dB 或切換選用 `kokoro` 神經男聲，並直接在網頁試聽。工作樹的新語音入口與目前服務版本見 [現行配置與程式索引](CURRENT_WORKSPACE.md#內部模組腳本與資料)。
 
+### 收音與斷句設定
+
+Jarvis 以 100 ms 音框計算 RMS。最低音量預設 −54 dBFS（可選 −75 至 −15），實際門檻取此值與動態底噪門檻中較高者。連續達標 0.3 秒（可選 0.1–1 秒）開始錄音，最多保留起音前 0.3 秒。連續低於門檻 1.5 秒（可選 0.4–4 秒）或整句達 25 秒（可選 5–60 秒）就送辨識。秒數以 0.1 秒調整，單句上限與 dBFS 用整數。
+
+主控台透過 `/api/voice/capture` 儲存至 Ubuntu 的 `~/.config/project_a/voice_capture.json`，遵循 `XDG_CONFIG_HOME`。同一系統帳號的各會話和麥克風共用，下一次 listen 讀取。喚醒詞、聲紋與舊版單次錄音各自獨立。初次儲存前可用環境變數指定起始值。
+
 | 環境變數 | 預設／用途 |
 | --- | --- |
 | PROJECT_A_CHAT_MODEL | qwen3.5:4b |
@@ -86,7 +95,9 @@ python3 scripts/setup_jarvis_voice.py
 | PROJECT_A_ASR_DEVICE | 有 CUDA 時 cuda:0，否則 cpu；記憶體不足可指定 cpu |
 | PROJECT_A_ASR_THREADS | 6，CPU 運算執行緒 |
 | PROJECT_A_VOICE_SOURCE | RDPSource |
-| PROJECT_A_VOICE_RMS | 未指定時依環境底噪自動調適（最低 `0.0003`）並搭配 `Silero VAD` 偵測人聲；可手動指定固定門檻 |
+| PROJECT_A_VOICE_RMS | 線性 RMS 換算成最低音量 dBFS，四捨五入至整數 |
+| PROJECT_A_SILENCE_FRAMES | 句尾等待音框數，預設 15 |
+| PROJECT_A_MAX_UTTERANCE_SECONDS | 單句上限，預設 25 秒 |
 | PROJECT_A_VOICE_IDLE_SECONDS | 60；只計算等待使用者輸入時間，不計模型／播報耗時 |
 | PROJECT_A_WAKE_THRESHOLD | 0.25；提高會較難喚醒，需現場校準 |
 | PROJECT_A_KWS_MODEL_DIR | `~/.cache/project_a/kws/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` |
@@ -153,7 +164,7 @@ flowchart TD
     PLAYER -->|播完或被打斷| VOICE
 ```
 
-一般語音輪次依序經過 `loading_asr → waiting_wake → listening → recognizing → processing → speaking_final → listening`。最終播報期間叫已套用的喚醒詞，會進入 `interrupted → interruption_reply → listening`。`interruption_reply` 朗讀「怎麼了？」。此提示播放完後從新的音訊開始收聽。`任務結束 / idle_timeout → waiting_wake`，關閉麥克風進入 `off`。
+一般語音輪次依序經過 `loading_asr → waiting_wake → listening → recognizing → processing → speaking_final → listening`。最終播報期間叫已套用的喚醒詞，會進入 `interrupted → interruption_reply → listening`。`interruption_reply` 朗讀「怎麼了？」。此提示播放完後從新的音訊開始收聽。主動收尾經過 `task_finished → notice → waiting_wake`。閒置逾時經過 `idle_timeout → waiting_wake`，關閉麥克風進入 `off`。
 
 以虛擬音訊測試 Computer，已驗證它能在原回答播放中觸發打斷，助理播出「怎麼了？」後會接收下一句，並保留原本的對話上下文。
 

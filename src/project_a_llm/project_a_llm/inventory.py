@@ -77,10 +77,10 @@ def storage_command(text):
     phrase = re.sub(r"\s+", "", text).rstrip("。！")
     location = f"((?i:{LOCATION_PATTERN}))"
     item = r"(?:我想要|我想)?(?:請)?(?:幫我)?(?:把|將)?(?P<item>[^，。？！?]+?)"
-    rule = r"(?:預設|默認|默认)?(?:儲存|收納|歸位|預設)(?:位置|位子|儲位)"
-    change = r"(?:更新|更改|設定|改設|改)(?:成|為|到)"
+    rule = r"(?:預設|默認|默认)?(?:儲存|收納|歸位|預設)(?:位置|位子|儲位|格)"
+    change = r"(?:更新|修改|更改|設定|改設|改)(?:成|為|到)"
     forms = [item + r"的?" + rule + change + location,
-             r"(?:請)?(?:更新|更改|設定)" + item + r"的?" + rule + r"(?:成|為|到)" + location,
+             r"(?:請)?(?:更新|修改|更改|設定)" + item + r"的?" + rule + r"(?:成|為|到)" + location,
              item + r"以後(?:都)?(?:收在|放在|放到)" + location]
     if not re.search(r"不要|不准|禁止|取消|假設|如果|是否|可以嗎|[？?]", phrase):
         for form in forms:
@@ -173,6 +173,19 @@ def pickup_command(text):
         return None
     return dict(action="place" if location else "pick", item=name, location=lookup_scope(location or ""),
                 person="@me" if (mine or "我的" in raw_name) else "")
+
+
+def self_delivery_item(text):
+    """Parse the item in a direct request to hand something to the speaker."""
+    phrase = re.sub(r"\s+", "", text).rstrip("。！？!?")
+    prefix = r"(?:請)?(?:你)?(?:可以|能不能|能否)?(?:幫我)?"
+    item = r"([^，,。！？?]+?)"
+    match = re.fullmatch(prefix + rf"(?:(?:拿|交|遞|送)?給我{item}|(?:把|將|拿){item}(?:拿|交|遞|送)?給我)(?:嗎)?", phrase)
+    if not match:
+        return "", False
+    raw = next(group for group in match.groups() if group is not None)
+    name = re.sub(r"^(?:一|1)[支枝個件盒瓶把]", "", _clean_item_phrase(raw))
+    return name, "我的" in raw
 
 
 def interpret(text, model, *, allow_pick=False):
@@ -353,8 +366,12 @@ def execute(db, command, text, actor):
             raise ValueError("查無這個位置，請再說一次位置名稱。")
         return {"location": scope, "objects": [o for o in objects if o["location"] in slots]}
     if action == "set_home":
+        if not actor:
+            raise ValueError("請先確認使用者身分，再修改物品的預設位置。")
         if len(objects) != 1:
             raise ValueError("請指定唯一物品。")
+        if objects[0]["owner"] != actor:
+            raise ValueError("只有物品擁有者能修改預設位置。")
         target = destination(db, location, objects[0])
         if target in TEMPORARY_LOCATIONS:
             raise ValueError("桌面與交付區只供暫放，請指定收納儲位。")

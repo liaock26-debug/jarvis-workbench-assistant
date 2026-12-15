@@ -2,11 +2,18 @@
 import math
 import time
 from collections import deque
+from project_a_arm_node.protocol import DELIVERY_LOCATIONS
 
 
 TOPIC = "/project_a/speaker/identity"
 RECOGNITION_TOPIC = "/project_a/speaker/recognition"
 DIRECTION_TOPIC = "/project_a/speaker/direction"
+WORK_AREA_DELIVERY = dict(zip(("A", "B"), DELIVERY_LOCATIONS))
+LEGACY_ZONE_DELIVERY = {
+    **WORK_AREA_DELIVERY,
+    "LEFT": DELIVERY_LOCATIONS[0],
+    "RIGHT": DELIVERY_LOCATIONS[1],
+}
 
 
 def number(value, low, high, key):
@@ -26,9 +33,19 @@ def validate_identity(data):
     source = data.get('source')
     if source not in ("mock", "voice_detect"):
         raise ValueError("invalid identity source")
-    if source == 'mock' or 'azimuth_deg' not in data or data['azimuth_deg'] is not None:
+    if source == 'mock' or data.get('azimuth_deg') is not None:
         number(data.get("azimuth_deg"), -180, 180, "azimuth_deg")
-    return {key: data[key] for key in ("user_id", "location", "timestamp", "azimuth_deg", "source")}
+    result = {key: data[key] for key in ("user_id", "location", "timestamp", "source")}
+    result["azimuth_deg"] = data.get("azimuth_deg")
+    if source == "voice_detect":
+        user = result["user_id"].strip()
+        result["user_id"] = "" if user.casefold() in ("none", "unknown") else user
+        location = result["location"].strip()
+        result["location"] = "" if location.casefold() == "none" else location
+        result["delivery_location"] = WORK_AREA_DELIVERY.get(location, "")
+    else:
+        result["delivery_location"] = LEGACY_ZONE_DELIVERY.get(result["location"].strip().upper(), "")
+    return result
 
 
 class IdentityCache:
@@ -50,9 +67,10 @@ class IdentityCache:
     def update(self, data):
         observation = validate_identity(data)
         if observation["source"] == "voice_detect":
-            user = observation['user_id'].strip()
-            user = '' if user == 'UNKNOWN' else user
-            self.store(self.combined, dict(observation, user_id=user, status='recognized' if user else 'unknown'))
+            self.store(self.combined, dict(
+                observation, status="recognized" if observation["user_id"] else "unknown",
+                continuous="azimuth_deg" not in data,
+            ))
             return
         if self.latest is None or observation["timestamp"] >= self.latest["timestamp"]:
             self.latest = observation
@@ -66,7 +84,12 @@ class IdentityCache:
         if direction:
             if status not in ("ok", "ambiguous", "no_signal", "disabled", "error"):
                 raise ValueError("invalid direction status")
-            value["azimuth_deg"] = number(data.get("azimuth_deg"), -180, 180, "azimuth_deg") if status == "ok" else None
+            angle = data.get("azimuth_deg")
+            value["azimuth_deg"] = number(angle, -180, 180, "azimuth_deg") if status == "ok" and angle is not None else None
+            location = data.get("location", "")
+            if location not in ("", "none", *WORK_AREA_DELIVERY):
+                raise ValueError("invalid work area")
+            value["location"] = location if location in WORK_AREA_DELIVERY else ""
             buffer = self.directions
         else:
             if status not in ("recognized", "unknown", "pending", "insufficient_speech", "held",
@@ -87,6 +110,17 @@ class IdentityCache:
                 return
             if isinstance(data.get("reason"), str):
                 value["reason"] = data["reason"][:300]
+            if data.get("microphone") in ("A", "B", "C", "D"):
+                value["microphone"] = data["microphone"]
+            for opt_key, opt_low, opt_high in (
+                ("required_speech_seconds", 0, 10),
+                ("input_rms_dbfs", -160, 20),
+            ):
+                if opt_key in data:
+                    try:
+                        value[opt_key] = number(data[opt_key], opt_low, opt_high, opt_key)
+                    except ValueError:
+                        pass
             if 'detected_speech_seconds' in data:
                 value['detected_speech_seconds'] = number(data['detected_speech_seconds'], 0, 10, 'detected speech')
             for key, low, high in (('score', -1.001, 1.001), ('score_gap', 0, 2.001), ('threshold', -1, 1)):
@@ -115,7 +149,7 @@ class IdentityCache:
                       if item.get('scores') and 0 <= now - item['timestamp'] <= 60), None)
         return dict(match) if match else None
 
-    def snapshot(self, now=None, speech_ended_at=None, source=None, diagnostic=False):
+    def snapshot(self, now=None, speech_ended_at=None, source=None, diagnostic=False, require_live_match=False):
         now = time.time() if now is None else now
         anchor = speech_ended_at if speech_ended_at is not None else now
         # Real audio observations are aligned to capture, not transcript delivery.
@@ -127,6 +161,18 @@ class IdentityCache:
         if source != 'mock':
             recognition = within(self.recognitions)
             combined = within(self.combined)
+            if combined and combined['continuous']:
+                direction = within(self.directions)
+                result = self.continuous_identity(combined, recognition, direction, diagnostic)
+                if require_live_match:
+                    matched = (recognition and recognition['status'] == 'recognized'
+                               and recognition['user_id'] == combined['user_id'])
+                    if not matched:
+                        result.update(user_id='', status='unknown')
+                    area = direction['location'] if (matched and direction and direction['status'] == 'ok'
+                            and direction['timestamp'] >= recognition['timestamp']) else ''
+                    result.update(location=area, delivery_location=WORK_AREA_DELIVERY.get(area, ''))
+                return result
             if speech_ended_at is None and self.held and lower <= self.held['timestamp'] <= upper:
                 if diagnostic or not combined or combined['timestamp'] <= self.held['timestamp']:
                     return dict(self.held, location='', azimuth_deg=None)
@@ -141,6 +187,9 @@ class IdentityCache:
                 result = dict(recognition, location='', azimuth_deg=angle)
                 if direction:
                     result.update(azimuth_deg=direction['azimuth_deg'], direction_status=direction['status'])
+                    if require_live_match and recognition['status'] == 'recognized' and direction['status'] == 'ok':
+                        area = direction['location']
+                        result.update(location=area, delivery_location=WORK_AREA_DELIVERY.get(area, ''))
                 return result
             if combined:
                 return dict(combined)
@@ -152,3 +201,22 @@ class IdentityCache:
             value["user_id"] = ""
         value["status"] = "recognized" if value["user_id"] else "unknown"
         return value
+
+    @staticmethod
+    def continuous_identity(combined, recognition, direction, diagnostic):
+        result = dict(combined)
+        if direction:
+            result["direction_status"] = direction["status"]
+            if direction["status"] in ("disabled", "error"):
+                result.update(location="", delivery_location="")
+        if recognition:
+            if diagnostic:
+                result.update({key: value for key, value in recognition.items()
+                               if key not in ("user_id", "timestamp", "source")})
+            elif (recognition["status"] in ("unknown", "disabled", "error", "unusable_audio")
+                  or (recognition["status"] == "recognized" and recognition["user_id"] != result["user_id"])):
+                result.update(user_id="", status="unknown", delivery_location="")
+            elif recognition["status"] == "recognized":
+                result.update({key: recognition[key] for key in ("score", "threshold", "scores")
+                               if key in recognition})
+        return result

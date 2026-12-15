@@ -1,7 +1,7 @@
 """Durable arm receipts for both simulated and cross-device physical arms."""
 import json
 
-from project_a_arm_node.protocol import VALID_LOCATIONS, WORKTOP
+from project_a_arm_node.protocol import STORAGE_SLOTS, VALID_LOCATIONS, WORKTOP
 
 
 class ArmTracking:
@@ -57,6 +57,57 @@ class ArmTracking:
         row = self.db.execute("SELECT location FROM objects WHERE object_id=?", (oid,)).fetchone()
         return row[0] if row else None
 
+    def _finish_store(self, request, event, confirmed):
+        summary = event.get("store_result")
+        if not isinstance(summary, dict) or not isinstance(summary.get("stored_objects"), list):
+            return "MISSING_VERIFIED_MILESTONE" if event.get("outcome") == "SUCCEEDED" else None
+        error = None
+        can_recover = event.get("outcome") == "SUCCEEDED" and (
+            event.get("physical_completion") is True or event.get("simulated") is True
+        )
+        for item in summary["stored_objects"]:
+            if not isinstance(item, dict):
+                error = "DATABASE_LOCATION_CONFLICT"
+                continue
+            oid, target = item.get("object_id"), item.get("target_location")
+            if not isinstance(oid, str) or not oid:
+                error = "DATABASE_LOCATION_CONFLICT"
+                continue
+            registered = self.db.execute(
+                "SELECT location, home_location FROM objects WHERE object_id=?", (oid,)
+            ).fetchone()
+            if (not registered or item.get("source_location") != WORKTOP or target not in STORAGE_SLOTS
+                    or (request.get("object_ids") and oid not in request["object_ids"])
+                    or (oid in confirmed and confirmed[oid] != target)
+                    or (oid not in confirmed and registered["home_location"] != target)):
+                error = "DATABASE_LOCATION_CONFLICT"
+                continue
+            if oid not in confirmed or registered["location"] != target:
+                if not can_recover or event.get("held_object") == oid:
+                    error = error or "MISSING_VERIFIED_MILESTONE"
+                    continue
+                occupied = self.db.execute(
+                    "SELECT 1 FROM objects WHERE location=? AND object_id<>?", (target, oid)
+                ).fetchone()
+                if occupied:
+                    error = "DATABASE_LOCATION_CONFLICT"
+                    continue
+                self.db.execute("UPDATE objects SET location=? WHERE object_id=?", (target, oid))
+            confirmed[oid] = target
+
+        skipped_objects = summary.get("skipped_objects")
+        for skipped in skipped_objects if isinstance(skipped_objects, list) else ():
+            if not isinstance(skipped, dict):
+                continue
+            oid = skipped.get("object_id")
+            if (skipped.get("reason") == "NOT_ON_WORKTOP" and isinstance(oid, str)
+                    and oid and oid not in confirmed):
+                self.db.execute(
+                    "UPDATE objects SET location='UNKNOWN' WHERE object_id=? AND location=?",
+                    (oid, WORKTOP),
+                )
+        return error
+
     def consume(self, event):
         if event.get("schema_version") != "1.0":
             return None
@@ -78,7 +129,7 @@ class ArmTracking:
                 req = event["request"]
                 cmd = req["command"]
                 oid = req.get("object_id")
-                location = self._object_location(oid) if oid else (WORKTOP if cmd == "store" else None)
+                location = self._object_location(oid)
                 error = None
                 if cmd == "place":
                     if location != "GRIPPER":
@@ -122,6 +173,7 @@ class ArmTracking:
             error = None
             object_found_flag = bool(prev_receipt.get("object_found", False))
             scan_summary = prev_receipt.get("workspace_scan")
+            stored_locations = prev_receipt.get("database_locations", {})
 
             if kind == "workspace_scanned" and event.get("location") == WORKTOP:
                 rec_ids = [str(x) for x in (event.get("recognized_objects") or [])]
@@ -192,6 +244,8 @@ class ArmTracking:
                         error = "DATABASE_LOCATION_CONFLICT"
                     elif req.get("object_id") == placed_oid:
                         location = dst
+                    elif cmd == "store" and not event.get("abort_return") and changed.rowcount == 1:
+                        stored_locations[placed_oid] = dst
 
             elif kind == "task_completed":
                 outcome = event.get("outcome")
@@ -247,22 +301,12 @@ class ArmTracking:
                             error = error or "MISSING_VERIFIED_MILESTONE"
 
                 elif cmd == "store":
-                    if event.get("held_object") is None:
+                    error = self._finish_store(req, event, stored_locations)
+                    if "held_object" in event and event["held_object"] is None:
                         self.db.execute(
                             "UPDATE objects SET location='UNKNOWN' WHERE location='GRIPPER'"
                         )
-                    sr = event.get("store_result") or {}
-                    for sk in sr.get("skipped_objects") or ():
-                        if sk.get("reason") == "NOT_ON_WORKTOP" and sk.get("object_id"):
-                            self.db.execute(
-                                "UPDATE objects SET location='UNKNOWN' WHERE object_id=? AND location=?",
-                                (sk["object_id"], WORKTOP),
-                            )
-                    if outcome == "SUCCEEDED":
-                        for st_item in sr.get("stored_objects") or ():
-                            if self._object_location(st_item.get("object_id")) != st_item.get("target_location"):
-                                error = error or "MISSING_VERIFIED_MILESTONE"
-                                break
+                    location = next(iter(stored_locations.values())) if len(stored_locations) == 1 else None
 
             terminal = kind == "task_completed" or bool(error)
             outcome_val = event.get("outcome")
@@ -295,6 +339,8 @@ class ArmTracking:
             )
             if scan_summary is not None:
                 receipt["workspace_scan"] = scan_summary
+            if cmd == "store":
+                receipt["database_locations"] = stored_locations
             if event.get("store_result") is not None:
                 receipt["store_result"] = event["store_result"]
             if event.get("returned_to") is not None:

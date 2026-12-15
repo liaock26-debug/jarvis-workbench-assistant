@@ -72,7 +72,7 @@ publisher.publish(String(data=json.dumps(event, ensure_ascii=False)))
 {"user_id":"U_A","location":"front","azimuth_deg":30.0,"timestamp":1795392000.0,"source":"mock"}
 ```
 
-五個欄位皆必填。user_id 為 ≤64 字元字串，location 為 ≤128 字元位置標籤，azimuth_deg 可為有限數字 [-180,180]（前方 0、左正右負），`voice_detect` 尚無方位時也可填 null。timestamp 為非負有限 Unix 秒數，source 為 `mock` 或 `voice_detect`。bool 不能代替數字。測試發布須使用當前時間。
+模擬來源需要五個欄位，`azimuth_deg` 為有限數字 [-180,180]。正式 `voice_detect` 的 `identity` 只需 `user_id`、`location`、`timestamp`、`source`。其中 `location` 為 A、B 或 `"none"`，`user_id` 為 profile ID 或 `"none"`。timestamp 為非負有限 Unix 秒數。
 
 空 ID、strip 後空 ID 或 UNKNOWN 視為未知；位置可空。接收端忽略比已保存資料更舊的 timestamp；格式錯誤只記 warning，不替換最後有效觀測。未收到資料、時間在未來或超過 3 秒，當輪 context 為：
 
@@ -85,13 +85,13 @@ publisher.publish(String(data=json.dumps(event, ensure_ascii=False)))
 | Topic | JSON 欄位 |
 | --- | --- |
 | `/project_a/speaker/recognition` | `source=voice_detect`、`timestamp`、`status=recognized/unknown/pending/insufficient_speech/held/unusable_audio/disabled/error`、`user_id`、選填 `reason`、`detected_speech_seconds` 與診斷分數 |
-| `/project_a/speaker/direction` | `source=voice_detect`、`timestamp`、`status=ok/ambiguous/no_signal/disabled/error`、`azimuth_deg`（只有 ok 為有限角度，其他為 null） |
+| `/project_a/speaker/direction` | `source=voice_detect`、`timestamp`、`status=ok/ambiguous/no_signal/disabled/error`、`location`；舊版可附 `azimuth_deg` |
 
-真實 `user_id` 優先採用新於或等於 `recognition` 時間的 `identity`，其中空 `user_id` 清除當前講者。舊發布端可只用 `recognition` 提供身分，完整分數與辨識狀態也從該 Topic 讀取。Chat 將 profile ID 對應到工作台 `user_id` 並向 Inventory 查核，原值存為 `turns[].speaker_context.profile_id`。文字送出以 3 秒內最新觀測配對，連續語音以發話結束時間附近配對。未知或過期時 actor 為空，測試可用會話略過開關。`speaker_source` 可設為 `manual`、`voice_detect`、`mock` 或 `auto`。舊 `use_speaker_identity=true` 在未指定新參數時等同 `auto`。詳見 [真實聲紋整合](VOICE_DETECT_INTEGRATION.md)。
+正式 `identity` 持續發布確認過的身分與區位，`recognition` 則提供分數、診斷和當輪無法確認的狀態。Chat 將 profile ID 對應到工作台 `user_id` 並向 Inventory 查核，原值存為 `turns[].speaker_context.profile_id`。有效區位 A 映射為 `Place_L`，B 映射為 `Place_R`。採用方向時會發出 `delivery_direction` trace。文字送出以 3 秒內最新觀測配對，連續語音以發話結束時間附近配對。未知或過期時 actor 為空，測試可用會話略過開關。`speaker_source` 可設為 `manual`、`voice_detect`、`mock` 或 `auto`。舊 `use_speaker_identity=true` 在未指定新參數時等同 `auto`。詳見 [真實聲紋整合](VOICE_DETECT_INTEGRATION.md)。
 
 Chat `GET /api/state` 的 `speaker_observation` 為目前有效的聲紋快照，手動模式為 null。每輪實際配對結果以 `turns[].speaker_context` 為準。
 
-新版 `held` 的 `timestamp` 仍是上次辨識成功的時間。接收端保留原本有分數的音窗；監控中的 `held` 使用空 `user_id` 並提供 `previous_profile_id`，不把上一位當成新一輪講者。`pending` 與 `insufficient_speech` 也不提供本輪身分。
+`held` 診斷保留上次成功辨識的時間，並提供 `previous_profile_id`。正式四欄發布由 `identity` 提供最近確認的資料。若同輪診斷為未知、錯誤或與確認身分衝突，則不採用前一位講者。
 
 同一回覆的 `speaker_diagnostics` 顯示目前真實聲紋觀測，包含節點提供的 `scores`（profile ID 對餘弦相似度）、`score`、`score_gap`、`threshold`、`status` 與 `timestamp`。音訊不足時 `scores` 可能缺省，三秒過期後回 `status=unavailable`。分數表只供監控，逐輪 `speaker_context` 不含 `scores`。
 
@@ -99,10 +99,14 @@ Chat `GET /api/state` 的 `speaker_observation` 為目前有效的聲紋快照�
 
 | 主控台端點 | 功能 |
 | --- | --- |
-| `GET /api/voice-detect` | 讀取即時參數、profile ID、對應表與工作台使用者，不傳回聲紋向量 |
-| `GET /api/voice-detect/devices` | 查詢 Windows WASAPI 輸入編號與名稱 |
-| `POST /api/voice-detect` | 儲存即時參數和對應。`restart=true` 會重啟主控台管理中的聲紋節點 |
+| `GET /api/voice-detect` | 讀取即時參數、`extra_settings`、profile 對應、配對裝置、四麥／三麥座標 `geometry`、`mi305_preset`／`tdoa_preset`、預設及已選校正基準、定位增益微調和可帶入的組員工具配對與座標 |
+| `GET /api/voice-detect/devices` | 查詢 Windows WASAPI 輸入編號、名稱、取樣率和 Windows 裝置身分 `endpoint_id` |
+| `POST /api/voice-detect/test-ui` | 啟動或重用 Windows 原版 `open_test_ui`，回傳本機網址和主控台聲紋資料庫的 Windows 路徑。送出 `{"action":"stop"}` 停止由此主控台啟動的工具 |
+| `POST /api/voice-detect` | 儲存即時參數、`extra_settings`、定位方式 `localization_method`、錄音模式 `capture_mode`、聲紋軌順序 `speaker_input_order`、麥克風與原點座標 `geometry`（寫入 `data/project_a_array.json`），以及 A／B／C／D 順序的 `devices`、`device_endpoints`、`level_reference_dbfs` 和 `level_trim_db`。`restart=true` 會重啟主控台管理中的聲紋節點 |
+| `POST /api/voice-detect/profile-map` | 只儲存 `{"profile_map":{"<profile>":"U_A"}}`，不驗證麥克風、不重啟節點。Chat 逐輪讀取，下一輪生效。profile 須存在，使用者須已登記 |
 | `POST /api/speaker-source` | 接受 `{"source":"voice_detect"}` 等來源，套用至管理中的 Jarvis；選即時模式時啟動聲紋節點 |
+
+`POST /api/voice-detect` 回傳從磁碟讀回的設定、`saved_at`（Unix 秒）與 `apply_status`（`saved`、`starting`、`error`）。重啟失敗時附 `apply_error`，已寫入的設定可供下次啟動。`GET /api/state` 的 `speaker.active_microphones` 由受管 worker 在成功開啟收音後回報，每項含 `channel`、`index`、`name`。`speaker.calibration` 顯示校正套用訊息，`speaker.live_features` 與 `speaker.worker_status` 由 `voice_worker_bridge.py` 即時回傳方位盤原始角度 `azimuth_deg`、`zone`、`work_area`（`A → Place_L`、`B → Place_R`）、各軌 `level_dbfs` 與聲紋收音軌診斷。套用音量定位時，worker 使用逐軌 `level_reference_dbfs - level_trim_db`，再由音量定位器取各軌與平均值的差。
 
 ```json
 {"device":14,"settings":{"threshold":0.65,"margin":0.08,"window_seconds":1.5,"update_seconds":0.5,"sample_rate_hz":48000},"profile_map":{"測試 profile":"U_A"},"restart":true}
@@ -255,7 +259,7 @@ Chat 工具層額外檢查身分、單件、明確意圖與參數長度；直接
 2. 確認手臂心跳為 `IDLE` 且夾爪空，將每件任務發布到 `/project_a/arm/v1/command`。範例的 `sent_at` 要換成送出當下的 Unix 秒，新的動作使用新 `request_id`。
 
    ```json
-   {"schema_version":"1.0","request_id":"delivery-001","command":"handover","sent_at":1795392000.0,"timeout_sec":90,"user_id":"U_A","object_id":"P01","source_location":"A1","target_location":"Place_R"}
+   {"schema_version":"1.0","request_id":"delivery-001","command":"handover","sent_at":1795392000.0,"timeout_sec":120,"user_id":"U_A","object_id":"P01","source_location":"A1","target_location":"Place_R"}
    ```
 
 3. 訂閱 `/project_a/arm/v1/event` 取得接受、拒絕和搬運里程碑。state 在 `pick_completed` 把目前位置記成 `GRIPPER`，並在放置事件回報 `verified=true` 後寫入指定交付區。
@@ -382,18 +386,22 @@ action_result 的 result 在 Inventory 解碼結果上附加：
 
 ## 10. admin HTTP：8765 全部端點
 
+`GET /api/arm-bridge` 回報串聯模式、`has_token` 和手臂狀態。`POST /api/arm-bridge` 的 `probe` 回報遠端 `simulated`、上線狀態、持物、活動請求與 `inventory_match`（`match`／`remote_empty`／`diff`）。`push_inventory` 在串聯關閉、手臂上線待命且空爪時將主控台 SQLite 庫存發布至遠端 `/api/arm/v1/inventory`；`pull_inventory` 則校驗相同物品身分後將遠端現址與歸位格寫入主控台 SQLite（若不一致會列出具體差異項目）。`set_linkage` 啟用實機前會驗證兩邊庫存一致。回應只提供 Token 是否已載入。
+
 | 方法／路徑 | Request JSON | 成功 HTTP／回覆 |
 | --- | --- | --- |
 | GET / | 無 | 200 HTML |
 | GET /api/state | 無 | 200 管理狀態，格式如下 |
 | POST /api/control | {"node":"state","action":"start","mode":"simulation"} | 200 {"ok":true} |
 | POST /api/control | {"node":"chat","action":"stop"} | 200 {"ok":true} |
+| POST /api/workbench-inventory | `{"action":"read","compare_remote":true}`，或 `save`／`save_and_sync` 搭配讀回的版本與 `objects` | 讀取兩端庫存、校正現址及歸位格。同步回覆含 `saved`、`synced`，遠端同步未確認時附 `sync_error` |
 | POST /api/speaker | {"user_id":"U_A","location":"front","azimuth_deg":30.0} | 200 {"ok":true,"config":{"user_id":"U_A","location":"front","azimuth_deg":30.0}} |
 | POST /api/record | {"user_id":"U_A"} | 200 {"ok":true}；只代表已觸發 |
 | POST /api/send | {"text":"我的筆在哪裡","user_id":"U_A","target_zone":"UNKNOWN"} | 200 回完整輸入 event，含新 utterance_id |
 | GET /api/voice-detect | 無 | 200 聲紋設定、對應與使用者 |
 | GET /api/voice-detect/devices | 無 | 200 `{"devices":[...]}` |
 | POST /api/voice-detect | 第 4 節的設定 JSON | 200 套用後的設定 |
+| POST /api/voice-detect/profile-map | `{"profile_map":{...}}` | 200 套用後的設定；未知 profile 或未登記使用者回 400 |
 | POST /api/speaker-source | `{"source":"voice_detect"}` | 200 目前聲紋來源 |
 | GET /api/tts | 無 | 200 TTS 設定、精選男聲預設與 Kokoro 模型狀態 |
 | POST /api/tts | `{"action":"save","settings":{...}}` / `{"action":"reset"}` / `{"action":"preview","text":"..."}` / `{"action":"speak_device","text":"..."}` | 200 JSON 狀態，或 `preview` 回傳 `audio/wav` 試聽音檔 |
@@ -426,11 +434,27 @@ snapshot 收到後為第 6 節物件；received 為帶時區 ISO 字串；result
 
 錯誤格式 `{"error":"說明"}`；一般無效操作 400、來源限制 403、不存在端點 404。沒有登入／token 驗證，僅限本機來源。
 
+### 表情視窗
+
+主控台 `GET /face` 以唯讀方式輪詢 `/api/state` 與 `/ui/chat/api/state?session_id=…`。同一會話的 `voice.playing` 表示播放程序是否正在執行。播放期間 `voice.speech_levels` 包含從估計播放位置開始最多 12 個峰值，每格 40 ms，範圍 0–1。僅提供合成語音振幅，無 PCM 資料。無可用振幅時使用預設動畫。音效裝置緩衝可能使動畫與實際聲音略有時間差。
+
+### 快速啟動設定檔
+
+主控台提供 `GET /quick`。以下 POST 使用主控台同源及 `X-Workbench: 1` 檢查。
+
+| 端點 | 用途 |
+| --- | --- |
+| GET /api/profiles | 列出本機設定檔摘要、無法讀取的檔名及資料庫模式 |
+| POST /api/profiles/save | `{"name":"示範","voice":{"wake_name":"Jarvis","wake_threshold":0.25,"microphone":"","user_id":"","think":false,"always_listen":false,"start_voice":true},"overwrite":false}` 由伺服器補入目前管理的節點與已存參數 |
+| POST /api/profiles/launch | `{"name":"示範"}`。跨機時另傳與設定檔一致的 `confirm_url`。等待節點上線後回傳摘要。快速頁再透過 Chat session、voice、state API 建立會話與啟動收音 |
+
 ## 11. Chat HTTP：8767 全部端點
 
 | 方法／路徑 | Request JSON／參數 | 成功 HTTP／回覆 |
 | --- | --- | --- |
 | GET / | 無 | 200 HTML |
+| GET /api/voice/capture | 無 | 200 回傳 settings 與 defaults |
+| POST /api/voice/capture | `{"settings":{"pause_seconds":1.5,"max_seconds":25,"start_seconds":0.3,"floor_dbfs":-54}}` | 200 回傳 settings。欄位或範圍錯誤回 400。[設定範圍](LIVE_CHAT.md#收音與斷句設定) |
 | POST /api/session | {"user_id":"U_B"} | 200 {"session_id":"session-uuid"} |
 | POST /api/chat | {"session_id":"session-uuid","text":"我的筆在哪裡？","think":false} | 202 {"turn_id":"turn-uuid"} |
 | POST /api/identity | `{"session_id":"session-uuid","bypass_speaker_identity":true,"user_id":"U_B"}` | 200 身分設定，詳見第 13 節 |
@@ -464,7 +488,9 @@ session 的 user_id 選填、≤64 字元。chat 的 text 必填 1–2000 字元
 
 turns 最多 20 筆、events 最多 300 筆。final 成功才加入；error 為失敗字串。content 是模型逐段累加，可能包含多次模型往返；顯示最終答案優先用 final。聲紋模式下 turns[].speaker_context 是第 4 節觀測，turns[].actor 才是當輪身分；頂層 actor 仍為建立會話的手動值。busy=false 不保證成功，須同時檢查目標 turn_id 的 error/final。
 
-voice.phase 包含 off、other_session、loading_asr、ready、wake_ready、waiting_wake、awakened、listening、recording、recognizing、transcript、empty、processing、notice、progress_speech、speaking_final、interrupted、interruption_reply、idle_timeout、task_finished、error（以實際事件為準）。最終播報可打斷時為 `phase=speaking_final` 且 `interruptible=true`，介面使用 `voice.wake_name` 顯示喚醒詞。`interruption_reply` 播放 `spoken_text="怎麼了？"`，完成後進入 `listening`。voice 可能另有 text、error、device、model、duration_ms、keyword、spoken_text 及 diagnostics 等累積欄位；請搭配 phase 判讀。
+voice.phase 包含 off、other_session、loading_asr、ready、wake_ready、waiting_wake、awakened、listening、recording、recognizing、transcript、empty、processing、notice、progress_speech、speaking_final、interrupted、interruption_reply、idle_timeout、task_finished、error（以實際事件為準）。最終播報可打斷時為 `phase=speaking_final` 且 `interruptible=true`，介面使用 `voice.wake_name` 顯示喚醒詞。`interruption_reply` 播放 `spoken_text="怎麼了？"`，完成後進入 `listening`。`voice_task_finished` 的 `source` 為 `phrase` 或 `model`，並將 `voice.always_listen` 設為 false。收尾播報後回到 `waiting_wake`。voice 可能另有 text、error、device、model、duration_ms、keyword、spoken_text 及 diagnostics 等累積欄位，請搭配 phase 判讀。
+
+模型判定語音收尾時，該筆 `turn` 含 `end_voice_conversation: true`。固定收尾語句直接由語音流程處理，並記錄 `voice_task_finished`。
 
 ## 12. 內部音訊與模型協定（維護／替換模組用）
 
@@ -496,7 +522,7 @@ stdin 支援以下請求（每行一筆）：
 ```
 
 ```json
-{"op":"listen","timeout":15}
+{"op":"listen","timeout":15,"capture":{"pause_seconds":1.5,"max_seconds":25,"start_seconds":0.3,"floor_dbfs":-54}}
 ```
 
 ```json

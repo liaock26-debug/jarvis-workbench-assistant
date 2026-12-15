@@ -16,7 +16,9 @@ python3 scripts/chat_demo.py
 
 開啟 http://localhost:8765。`chat_demo.py` 與主控台現在**預設關閉機械手臂串聯（`arm_enabled=false`）**，先啟動 `state`（一般模式）與 `chat`（使用臨時資料庫副本與隔離 domain 88）：
 
-1. **串聯關閉時（預設）**：資料庫查詢（`objects`、`users`、`status`）與預設位置修改（`set_home`）皆可正常對話；任何搬運或手臂控制請求會回傳 `execution=arm_disabled` 並明確告知尚未開啟串聯，絕不誤發 `/project_a/arm/v1/*` 或假裝已搬運。
+1. **串聯關閉時（預設）**：資料庫查詢（`objects`、`users`、`status`）與預設位置修改（`set_home`）皆可正常對話；任何搬運或手臂控制請求會回傳 `execution=arm_disabled`。
+
+例如 U_A 說「把我的筆的預設位置改為 A3」。Inventory 核對目前身分是物主，且目標是物主區內可用的收納格，才更新主控台 SQLite 的 `home_location`。現址保留，後續歸位使用新原格。SQLite 提交後，`state_node` 立即發布 `/project_a/workbench/state`。跨機串聯啟用時，`lan_client` 將資料送到 TM5 閘道的庫存鏡像，閘道會在遠端 ROS 網域發布快照。SQLite 是主控台的持久來源，TM5 閘道使用記憶體庫存鏡像。使用 `chat_demo.py` 時，主控台操作的是啟動時建立的 SQLite 副本。
 2. **先測單節點連線**：於主控台「機械手臂串聯與跨機控制」填入遠端 `http://<TM5_IP>:8769`（及選用 `X-Arm-Token`），按 **「🔍 測試單節點連線」** 檢查遠端 `/api/arm/v1/state`。
 3. **開啟機械手臂串聯**：選「跨機機械手臂節點」或「本機 3D 模擬手臂」，按 **「⚡ 開啟機械手臂串聯」**。主控台會自動互斥管理 `arm_lan`／`arm_sim`、將 `state` 切換至 `arm_tracking:=true` 回執追蹤模式，並動態熱更新 `workbench_chat` 的 `arm_enabled=true`（若想在啟動 demo 時直接開啟 3D 模擬，可設 `PROJECT_A_AUTO_ENABLE_ARM=1`）。
 4. **連續對話支援之完整手臂指令**：
@@ -65,7 +67,9 @@ sequenceDiagram
   C-->>U: 模擬完成／部分完成／錯誤，最終 TTS
 ```
 
-`chat_arm.py` 在工作執行緒等待，ROS spin 可繼續處理事件。每件最多 90 秒（接近整批期限時縮短），另留最多 5 秒等待資料庫回執；每批最多 300 秒。模型推論保留原本 120 秒預算，工具等待不吃掉推論預算。語音處理保持等待，不因機械延遲進入閒置待機；四秒後可先播報處理中。
+`chat_arm.py` 在工作執行緒等待，ROS spin 可繼續處理事件。每件最多 120 秒（接近整批期限時縮短），另留最多 5 秒等待資料庫回執；每批最多 300 秒。模型推論保留原本 120 秒預算，工具等待不吃掉推論預算。語音處理保持等待，不因機械延遲進入閒置待機；四秒後可先播報處理中。
+
+歸位回執的 `database_locations` 列出 SQLite 已確認的每件物品現址。若整批未全部完成，Jarvis 仍可回報已確認寫入的物品及格位。主控台「工作台分布」顯示發布庫存快照的 SQLite 路徑，便於辨識不同主控台所使用的測試副本。
 
 派送前必須有三秒內的心跳，IDLE、空夾爪。BUSY／FAULT／ESTOP／離線不排入隱藏佇列。完成事件可能早於狀態心跳，批次下一件最多等兩秒讓心跳更新。失敗立即停止後續項目，同輪不自動追加／重試寫入動作。處理中對話維持既有單輪互斥；緊急停止請按 3D 頁控制，不依賴語音插話。
 
@@ -82,7 +86,7 @@ sequenceDiagram
 Chat 發到 `/project_a/arm/v1/command`（std_msgs/String JSON）：
 
 ```json
-{"schema_version":"1.0","request_id":"example-001","command":"handover","sent_at":1795392000.0,"timeout_sec":90,"user_id":"U_A","object_id":"P01","source_location":"A","target_location":"左交付區"}
+{"schema_version":"1.0","request_id":"example-001","command":"handover","sent_at":1795392000.0,"timeout_sec":120,"user_id":"U_A","object_id":"P01","source_location":"A","target_location":"左交付區"}
 ```
 
 sent_at 必須換成實際 Unix 秒；request_id 為每個意圖的新 ID。accepted 事件新增 `request`，內容是通過驗證的完整命令。直接從 3D HTTP 頁操作也發布這個事件，因此在連動模式下同樣會更新 DB。

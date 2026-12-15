@@ -17,11 +17,13 @@ from workbench_interfaces.srv import Inventory
 
 from project_a_llm.chat_core import Ollama, ROBOT_CONTROL_ACTIONS, run_turn
 from project_a_llm.chat_identity import DEFAULT_ASSISTANT_NAME, correct_self_introduction
+from project_a_llm import voice_capture
 from project_a_llm.chat_voice import VoiceLoop
 from project_a_llm.speaker_identity import DIRECTION_TOPIC, RECOGNITION_TOPIC, IdentityCache, TOPIC
-from project_a_llm.inventory import robot_control_command, traditional
+from project_a_llm.inventory import robot_control_command, self_delivery_item, traditional
 from project_a_llm.workbench_layout import (
-    DELIVERY_GROUP, DELIVERY_LOCATIONS, RETIRED_USER_ID, delivery_mentions, lookup_scope, require_delivery_direction,
+    DELIVERY_GROUP, DELIVERY_LOCATIONS, RETIRED_USER_ID, apply_observed_delivery, delivery_mentions,
+    lookup_scope, require_delivery_direction,
 )
 
 
@@ -60,7 +62,8 @@ class ChatNode(Node):
         if source == 'manual':
             return None
         context = self.speaker_identity.snapshot(speech_ended_at=speech_ended_at,
-                                                 source=None if source == 'auto' else source)
+                                                 source=None if source == 'auto' else source,
+                                                 require_live_match=True)
         # Per-profile similarities are for monitoring, not model input.
         context.pop('scores', None)
         return context
@@ -247,6 +250,10 @@ class ChatNode(Node):
             raise TimeoutError("Inventory Service 等待超過 10 秒")
         response = future.result()
         if not response.ok:
+            if req.action == "set_home":
+                receipt = {"execution": "rejected", "action": "set_home", "error": response.error}
+                emit_fn("action_result", action=req.action, result=receipt)
+                return receipt
             raise RuntimeError(response.error)
         data = json.loads(response.result_json)
         if req.action in ("pick", "grab", "place", "restore", "tidy", "set_home", "move"):
@@ -380,6 +387,23 @@ class ChatNode(Node):
                             effective_text = pending_task
                     else:
                         identity_reply = '找不到唯一符合「' + name + '」的使用者。請說「我是」加上已登記姓名，或在頁面選擇身分；目前未執行搬運。'
+            if context is not None and not identity_reply:
+                target = context.get("delivery_location", "")
+                normalized = traditional(effective_text)
+                routed = apply_observed_delivery(normalized, target) if actor else normalized
+                item, owned = (self_delivery_item(normalized) if not delivery_mentions(normalized) else ("", False))
+                if item and self.query(dict(action='objects', item=item, location='', person=''), actor)['objects']:
+                    if not actor:
+                        identity_reply = '這一輪尚未確認聲紋身分，請再說一次。'
+                        emit('identity_required', source='speaker')
+                    else:
+                        side = {'Place_L': '左交付區', 'Place_R': '右交付區'}.get(target, '交付區')
+                        routed = '把' + ('我的' if owned else '') + item + '放到' + side
+                if routed != normalized:
+                    effective_text = routed
+                    if target:
+                        emit("delivery_direction", area=context.get("location", ""), target_location=target,
+                             source=context.get("source", "voice_detect"))
             with self.lock:
                 # Freeze identity at submission; never mix speakers' histories.
                 if context is not None:
@@ -424,6 +448,7 @@ class ChatNode(Node):
                 if effective_text != text and group and group[0].get("role") == "user":
                     group[0]["content"] = text
             # Thinking is visible in the monitor but is not replayed as memory.
+            end_voice = group[-1].pop("end_voice_conversation", False)
             for message in group:
                 message.pop("thinking", None)
             with self.lock:
@@ -435,6 +460,8 @@ class ChatNode(Node):
                         del memories[next(iter(memories))]
                     memories[actor] = (groups + [group])[-10:]
                 session["turns"][-1]["final"] = group[-1]["content"]
+                if end_voice:
+                    session["turns"][-1]["end_voice_conversation"] = True
             emit("turn_end")
         except Exception as error:
             with self.lock:
@@ -459,8 +486,8 @@ class ChatNode(Node):
                     {"utterance_id": event_id, "text": result["message"]}, ensure_ascii=False)))
             self.capacity.release()
 
-    def start_voice(self, sid, think, threshold, keyword, microphone):
-        self.voice.start(sid, think, threshold, keyword, microphone)
+    def start_voice(self, sid, think, threshold, keyword, microphone, always_listen=False):
+        self.voice.start(sid, think, threshold, keyword, microphone, always_listen=always_listen)
         with self.lock:
             self.sessions[sid]["assistant_name"] = keyword
 
@@ -495,13 +522,16 @@ def make_server(node):
 
         def respond(self, status, value, content_type="application/json; charset=utf-8"):
             body = value if isinstance(value, bytes) else json.dumps(value, ensure_ascii=False).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
 
         def allowed(self):
             host = self.headers.get("Host", "")
@@ -521,6 +551,8 @@ def make_server(node):
                     return self.respond(200, node.snapshot(sid))
                 except KeyError:
                     return self.respond(404, {"error": "會話不存在，請開始新對話"})
+            if url.path == '/api/voice/capture':
+                return self.respond(200, dict(settings=voice_capture.load_settings(), defaults=voice_capture.DEFAULTS))
             if url.path == '/api/voice/devices':
                 from project_a_llm.jarvis_microphones import microphone_options
                 return self.respond(200, microphone_options())
@@ -567,6 +599,14 @@ def make_server(node):
                             data.get('text', ''), data.get('settings') or None)
                         return self.respond(200, wav_bytes, 'audio/wav')
                     raise ValueError('未知 TTS 操作')
+                if self.path == '/api/voice/capture':
+                    return self.respond(200, dict(settings=voice_capture.save_settings(data.get('settings'))))
+                if self.path == '/api/voice/test':
+                    if node.voice.status.get('active'):
+                        raise ValueError('請先關閉進行中的語音對話，再測試麥克風')
+                    from project_a_llm.jarvis_microphones import test_microphone
+                    return self.respond(200, test_microphone(
+                        data.get('microphone', ''), data.get('duration_sec', 3.0)))
                 if self.path == "/api/voice":
                     sid = data["session_id"]
                     if sid not in node.sessions:
@@ -581,8 +621,11 @@ def make_server(node):
                         think = data.get("think", False)
                         if not isinstance(think, bool):
                             raise ValueError("think 必須為布林值")
+                        always_listen = bool(data.get("always_listen", False))
                         node.start_voice(sid, think, data.get('wake_threshold'),
-                                         data.get('wake_name', DEFAULT_ASSISTANT_NAME), data.get('microphone', ''))
+                                         data.get('wake_name', DEFAULT_ASSISTANT_NAME),
+                                         data.get('microphone', ''),
+                                         always_listen=always_listen)
                     else:
                         raise ValueError("未知語音操作")
                     return self.respond(200, {"ok": True})

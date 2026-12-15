@@ -96,7 +96,7 @@
       </label>
       <label>逾時秒數 (timeout_sec) / 使用者 (user_id)
         <div style="display:flex;gap:8px">
-          <input id="timeoutSec" type="number" value="60" min="1" max="300">
+          <input id="timeoutSec" type="number" value="120" min="1" max="300">
           <input id="userId" value="U_A" placeholder="U_A">
         </div>
       </label>
@@ -129,6 +129,20 @@
         <thead><tr><th>物品</th><th>目前位置</th><th>預設歸位格 (home)</th><th>物主</th></tr></thead>
         <tbody id="inventoryRows"></tbody>
       </table>
+
+      <div id="localInventoryEditor" class="sep" hidden>
+        <h3>Windows 測試 SQLite</h3>
+        <div class="row">
+          <label>物品 <select id="localObject" onchange="showLocalPositions()"></select></label>
+          <label>目前位置 <select id="localLocation"></select></label>
+          <label>預設歸位格 <select id="localHome"></select></label>
+        </div>
+        <div class="row">
+          <button onclick="saveLocalPositions()">儲存到本機 SQLite</button>
+          <button class="sec" onclick="pullRemoteInventory()">將遠端庫存寫回本機 SQLite</button>
+        </div>
+        <p id="localInventoryStatus" role="status">本機修改儲存後，按「發布本機 SQLite 快照」才會送出。</p>
+      </div>
 
       <div id="dryRunBox" class="sep" hidden>
         <h2 style="margin-top:4px">DryRun 相機／故障情境模擬</h2>
@@ -186,7 +200,7 @@ function headers(post = false) {
 }
 
 function renderInventoryTable(rows) {
-  if (!Array.isArray(rows) || !rows.length) return;
+  if (!Array.isArray(rows)) return;
   document.getElementById('slotLayout').replaceChildren(...SLOTS.map(slot => {
     const cell = document.createElement('div');
     const obj = rows.find(r => r.location === slot);
@@ -289,7 +303,7 @@ async function sendCmd(cmd) {
     request_id: uuid(),
     command: cmd,
     sent_at: Date.now() / 1000 + serverSkewSec,
-    timeout_sec: Number(document.getElementById('timeoutSec').value || (cmd === 'store' ? 90 : 60)),
+    timeout_sec: Number(document.getElementById('timeoutSec').value || 120),
   };
   const uid = document.getElementById('userId').value.trim();
   if (uid) payload.user_id = uid;
@@ -353,12 +367,12 @@ async function refreshInventory() {
   const status = document.getElementById('inventoryStatus');
   try {
     const localRes = await fetch('/api/arm/v1/local_inventory');
-    if (localRes.status !== 404) {
+    if (localRes.ok) {
       const preview = await localRes.json();
       document.getElementById('publishInvBtn').hidden = false;
       document.getElementById('tokenLabel').hidden = true;
       document.getElementById('connectButton').textContent = '重新連線';
-      if (localRes.ok) localInventory = preview.objects;
+      renderLocalEditor(preview);
     }
   } catch (_) {}
 
@@ -377,6 +391,57 @@ async function refreshInventory() {
   } catch (err) {
     status.textContent = `讀取庫存失敗 · ${err.message}`;
   }
+}
+
+function renderLocalEditor(preview) {
+  if (!Array.isArray(preview.locations)) return;
+  const changed = JSON.stringify(localInventory) !== JSON.stringify(preview.objects);
+  localInventory = preview.objects;
+  document.getElementById('localInventoryEditor').hidden = !localInventory.length;
+  if (!changed) return;
+  const objectSelect = document.getElementById('localObject');
+  const selected = objectSelect.value;
+  objectSelect.replaceChildren(...localInventory.map(row =>
+    new Option(`${row.object_id} ${row.name} · ${row.location} / ${row.home_location ?? '未設定'}`, row.object_id)));
+  if (localInventory.some(row => row.object_id === selected)) objectSelect.value = selected;
+  document.getElementById('localLocation').replaceChildren(...preview.locations.map(value => new Option(value, value)));
+  document.getElementById('localHome').replaceChildren(
+    new Option('未設定', ''), ...preview.storage_slots.map(value => new Option(value, value)));
+  showLocalPositions();
+}
+
+function showLocalPositions() {
+  const row = localInventory.find(item => item.object_id === document.getElementById('localObject').value);
+  if (!row) return;
+  document.getElementById('localLocation').value = row.location;
+  document.getElementById('localHome').value = row.home_location ?? '';
+}
+
+async function writeLocalInventory(path, body, success) {
+  const status = document.getElementById('localInventoryStatus');
+  try {
+    const response = await fetch(path, {method: 'POST', headers: headers(true), body: JSON.stringify(body)});
+    const answer = await response.json();
+    if (!response.ok) throw new Error(answer.error || `HTTP ${response.status}`);
+    await refreshInventory();
+    status.textContent = success(answer.saved);
+  } catch (error) {
+    status.textContent = `SQLite 寫入失敗 · ${error.message}`;
+  }
+}
+
+function saveLocalPositions() {
+  return writeLocalInventory('/api/arm/v1/local_inventory', {
+    object_id: document.getElementById('localObject').value,
+    location: document.getElementById('localLocation').value,
+    home_location: document.getElementById('localHome').value || null,
+  }, () => '已儲存本機 SQLite。確認現場一致後可發布快照。');
+}
+
+function pullRemoteInventory() {
+  if (!window.confirm('將遠端各物品的目前位置與預設歸位格覆蓋到本機測試 SQLite？')) return;
+  return writeLocalInventory('/api/arm/v1/local_inventory/pull', {},
+    saved => `已將遠端 ${saved} 件物品的位置與歸位格寫回本機 SQLite。`);
 }
 
 function selectObject(row) {

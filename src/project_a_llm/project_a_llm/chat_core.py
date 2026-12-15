@@ -25,7 +25,7 @@ SYSTEM = '''你是智慧工作台的中文助理，用自然、簡潔的繁體�
 搬運用 place/pick，不可用 move 假裝搬運；move 只用於使用者明確要求登記已變更的位置。
 「幫我把筆拿到桌面」是執行請求，不是位置查詢。查到來源後應呼叫 workbench_action，不能只報位置或再次詢問同一意圖。只有來源已等於目的地才不需搬運；A 區的筆要拿到桌面仍須搬運。
 只有使用者要求執行時才呼叫動作；問題、假設、否定或取消不是執行指令。缺少物品或目的地先詢問。
-清理桌面 tidy / 歸位 restore 會由手臂相機掃描工作區（Workbrench）並查資料庫最新預設位置逐件放回（若回傳 store_result：is_empty=true 代表相機確認工作區為空；unknown_objects 非空代表有未登記物品留在工作區，請主動告知使用者；skipped_objects 代表有物品未在工作區或儲位已滿）。取物來源限 A1–A4、B1–B4，放置限工作區與左右交付區，工作區不支援再夾取移到交付區。
+清理桌面 tidy / 歸位 restore 會由手臂相機掃描工作區（Workbrench）並查資料庫最新預設位置逐件放回。已寫入資料庫的歸位位置以 receipts[].database_locations 為準。store_result.is_empty=true 代表相機確認工作區為空；unknown_objects 非空代表有未登記物品留在工作區，請主動告知使用者；skipped_objects 代表有物品未在工作區或儲位已滿。取物來源限 A1–A4、B1–B4，放置限工作區與左右交付區，工作區不支援再夾取移到交付區。
 工具呼叫使用對應的位置 ID。只說交付區時詢問左或右，查詢交付區可列出兩區。
 動作結果 execution=completed 代表實體手臂與資料庫皆已確認完成；execution=simulated 或 simulated_completed 代表模擬完成。aborted 代表操作員暫停後放棄並安全放回。incomplete 代表未全部完成，須說明失敗與已完成項目。dispatched 只能說已派送、尚未確認完成，不能說已搬完。
 查詢結果 arm 包含手臂即時狀態；離線、BUSY、PAUSED、FAULT、ESTOP 或持物不可派新搬運。GRIPPER 表示夾爪持物、UNKNOWN 表示位置待確認。不得自行解除急停、暫停或故障。
@@ -54,7 +54,7 @@ WRITE_ACTIONS = ("pick", "grab", "place", "restore", "tidy", "set_home", "move")
 ROBOT_CONTROL_ACTIONS = ("home", "stop", "resume", "abort", "reset_fault")
 MUTATION_ACTIONS = (*WRITE_ACTIONS, *ROBOT_CONTROL_ACTIONS)
 ARM_ERRORS = {
-    'OBJECT_NOT_FOUND': '相機確認指定格位內無此物品（資料庫已標記位置未知）',
+    'OBJECT_NOT_FOUND': '相機在指定格位未辨識到物品（資料庫已標記位置未知）',
     'WRONG_OBJECT_IN_SLOT': '相機在指定格位看到其他非目標物品',
     'CAMERA_TIMEOUT': '影像辨識逾時',
     'GRASP_FAILED': '夾取失敗',
@@ -65,13 +65,15 @@ ARM_ERRORS = {
     'ABORTED': '任務已暫停並放棄放回待命',
     'PAUSED': '手臂目前處於暫停狀態',
     'TIMEOUT': '手臂執行逾時',
+    'DATABASE_LOCATION_CONFLICT': '手臂回報的物品或歸位格與資料庫紀錄有衝突',
+    'MISSING_VERIFIED_MILESTONE': '缺少可確認的放置回報，資料庫未能確認歸位',
 }
 
 
 def arm_error_text(error):
     if isinstance(error, dict):
         return ARM_ERRORS.get(error.get('code'), error.get('message') or str(error))
-    return str(error)
+    return ARM_ERRORS.get(str(error), str(error))
 
 
 TOOLS.append({"type": "function", "function": {
@@ -92,6 +94,18 @@ TOOLS.append({"type": "function", "function": {
                         "description": "機械手臂控制指令"}},
         "required": ["command"]}}})
 
+END_VOICE_REPLY = "好的，我回到待機。"
+VOICE_END_CUE = re.compile(
+    r"結束|完成|收尾|到這|就這|告一段落|不用了|夠了|沒(?:有|別的|其他|事|了)|"
+    r"下次|再見|先離開|先去忙|先忙|休息|待機|掰掰|bye",
+    re.I,
+)
+VOICE_END_PROMPT = (
+    "判斷最新一句使用者發話是否明確表示要結束這次語音對話、暫時離開或已無其他需求。"
+    "若仍有新問題或指令、只是在詢問任務完成了嗎、在轉述、假設、單純道謝或明確說不要結束，回答 false。"
+    "如果說這件事告一段落、我們下次再聊，或說其他事情都不用了，回答 true。"
+    '只回傳 JSON 物件 {"end": true} 或 {"end": false}。'
+)
 
 def validate_tool(call, actor):
     """Only this whitelist can reach the ROS service, regardless of prompting."""
@@ -147,6 +161,24 @@ class Ollama:
     def __init__(self, model, url=None):
         self.model = model
         self.url = url or os.getenv("PROJECT_A_OLLAMA_URL", "http://127.0.0.1:11434/api/chat")
+
+    def ends_voice_conversation(self, phrase):
+        schema = {
+            "type": "object", "properties": {"end": {"type": "boolean"}},
+            "required": ["end"], "additionalProperties": False,
+        }
+        payload = dict(model=self.model, stream=False, think=False, format=schema,
+                       messages=[dict(role="system", content=VOICE_END_PROMPT),
+                                 dict(role="user", content=phrase)],
+                       options={"num_ctx": 8192, "temperature": 0, "num_predict": 32})
+        request = Request(self.url, data=json.dumps(payload).encode(),
+                          headers={"Content-Type": "application/json"})
+        try:
+            with urlopen(request, timeout=25) as response:
+                result = json.loads(json.load(response)["message"]["content"])
+            return isinstance(result, dict) and result.get("end") is True
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
 
     def stream(self, messages, think, emit, deadline, *, allow_tools=True):
         payload = dict(model=self.model, messages=messages, stream=True,
@@ -262,6 +294,11 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
                 explicit_cmd = candidate
             elif isinstance(model, Ollama) and candidate["action"] in ("pick", "grab", "restore", "tidy", "place", "set_home"):
                 explicit_cmd = candidate
+    if (voice and explicit_cmd is None and VOICE_END_CUE.search(phrase)
+            and isinstance(model, Ollama) and model.ends_voice_conversation(phrase)):
+        return messages[start:] + [dict(
+            role="assistant", content=END_VOICE_REPLY, end_voice_conversation=True,
+        )]
     target = lookup_scope(explicit_cmd["location"]) if explicit_cmd and explicit_cmd.get("location") else ""
     if target == DELIVERY_GROUP:
         return messages[start:] + [dict(role="assistant", content="請問要送到左交付區還是右交付區？")]
@@ -321,7 +358,9 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
             receipts = list(mutations.values())
             database_updates = bool(receipts) and all(r.get("execution") == "updated" for r in receipts)
             arm_disabled = any(r.get("execution") == "arm_disabled" for r in receipts)
-            if not reply.get("content", "").strip() and not database_updates and not arm_disabled:
+            rejected_home = next((r for r in receipts
+                                  if r.get("action") == "set_home" and r.get("execution") == "rejected"), None)
+            if not reply.get("content", "").strip() and not (database_updates or arm_disabled or rejected_home):
                 raise RuntimeError("模型未產生回覆")
             dispatched = [r for r in receipts if r.get("execution") == "dispatched"]
             if arm_disabled:
@@ -330,6 +369,8 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
                     "目前機械手臂串聯尚未開啟（預設關閉），未發送機械手臂指令。請先於主控台確認單節點連線後開啟「機械手臂串聯」。",
                 )
                 reply["content"] = disabled_msg
+            elif rejected_home:
+                reply["content"] = rejected_home["error"]
             elif dispatched:
                 ids = [c["args"]["object_id"] for r in dispatched for c in r["commands"]]
                 reply["content"] = "已派送「" + "、".join(ids) + "」的搬運指令，尚未收到手臂完成回報。"
@@ -344,8 +385,13 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
                     + '手臂已回到待命點。'
                 )
             elif any(r.get('execution') == 'incomplete' or r.get('error') for r in receipts):
-                is_phys = any(r.get('physical_completion') for r in receipts)
-                confirmed = [c.get('object_id', '') for r in receipts for c in r.get('receipts', []) if c.get('execution') == 'completed']
+                arm_receipts = [c for r in receipts for c in r.get('receipts', [])]
+                is_phys = (any(r.get('physical_completion') for r in receipts)
+                           or any(c.get('simulated') is False for c in arm_receipts))
+                confirmed = [f'{oid} → {dst}' for c in arm_receipts
+                             for oid, dst in c.get('database_locations', {}).items()]
+                confirmed.extend(c['object_id'] for c in arm_receipts
+                                 if c.get('execution') == 'completed' and c.get('object_id'))
                 errors = [arm_error_text(c['error']) for r in receipts for c in r.get('receipts', []) if c.get('error')]
                 if not errors:
                     errors = [arm_error_text(r['error']) for r in receipts if r.get('error')]

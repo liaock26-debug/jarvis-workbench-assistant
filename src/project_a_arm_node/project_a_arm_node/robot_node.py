@@ -15,7 +15,7 @@ from std_msgs.msg import String
 
 from project_a_arm_node.driver_base import ArmHardwareDriver, DryRunDriver
 from project_a_arm_node.lan_http import LanEventHub, create_lan_http_server
-from project_a_arm_node.protocol import LEGACY_COMMAND_TOPIC, PREFIX
+from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC, LEGACY_COMMAND_TOPIC, PREFIX
 from project_a_arm_node.robot_executor import ArmExecutor
 from project_a_arm_node.workbench_link import OBJECT_FIELDS, TOPIC as WORKBENCH_STATE_TOPIC
 
@@ -166,7 +166,7 @@ class StandaloneRobotNode(Node):
                         "request_id": rid,
                         "command": "store",
                         "sent_at": time.time(),
-                        "timeout_sec": 90,
+                        "timeout_sec": DEFAULT_ACTION_TIMEOUT_SEC,
                         "user_id": data.get("user_id", ""),
                         "object_ids": [args["object_id"]],
                     }
@@ -176,7 +176,7 @@ class StandaloneRobotNode(Node):
                         "request_id": rid,
                         "command": "handover",
                         "sent_at": time.time(),
-                        "timeout_sec": 60,
+                        "timeout_sec": DEFAULT_ACTION_TIMEOUT_SEC,
                         "user_id": data.get("user_id", ""),
                         "object_id": args["object_id"],
                         "source_location": args["source_location"],

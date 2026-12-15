@@ -7,6 +7,7 @@ import time
 from collections import OrderedDict
 
 from project_a_arm_node.protocol import (
+    DEFAULT_ACTION_TIMEOUT_SEC,
     DEFAULT_INVENTORY,
     PICK_ALLOWED_LOCATIONS,
     PLACE_ALLOWED_LOCATIONS,
@@ -140,7 +141,7 @@ class WorkbenchLink:
             self.pending = {
                 "plan": plan,
                 "boot_id": status["boot_id"],
-                "expires": time.monotonic() + request.get("timeout_sec", 60) + 10,
+                "expires": time.monotonic() + request.get("timeout_sec", DEFAULT_ACTION_TIMEOUT_SEC) + 10,
                 "accepted": False,
             }
             self.seen[rid] = None

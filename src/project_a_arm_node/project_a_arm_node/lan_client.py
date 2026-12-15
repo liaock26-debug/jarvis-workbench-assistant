@@ -51,6 +51,7 @@ class ArmLanClientNode(Node):
         self._remote_skew_sec = 0.0
         self._latest_inventory = None
         self._pending_inventory_push = False
+        self._inventory_retry_at = 0.0
         self._remote_world_synced = False
 
         self.events_pub = self.create_publisher(String, PREFIX + "/event", 100)
@@ -114,21 +115,28 @@ class ArmLanClientNode(Node):
             sync_world = not self._remote_world_synced
             self._pending_inventory_push = False
         try:
-            status, _ = self.http.post(
+            status, response = self.http.post(
                 INVENTORY_PATH,
                 {"objects": rows, "sync_world": sync_world},
             )
             if status == 200:
                 with self._tx_cond:
                     self._remote_world_synced = True
+                    self._inventory_retry_at = 0.0
+                return
+            retry = status in (409, 503) or response.get("error") == "Wait for the current task before replacing inventory"
+            if not retry:
+                self.get_logger().warning(f"Remote inventory update rejected (HTTP {status}): {response.get('error')}")
         except urllib.error.HTTPError as err:
-            # Remote gateway without inventory endpoint returns 404; otherwise retry next cycle
-            if err.code != 404:
-                with self._tx_cond:
-                    self._pending_inventory_push = True
-        except Exception:
+            retry = err.code >= 500
+            if not retry and err.code != 404:
+                self.get_logger().warning(f"Remote inventory update rejected: {err}")
+        except (OSError, ValueError):
+            retry = True
+        if retry:
             with self._tx_cond:
                 self._pending_inventory_push = True
+                self._inventory_retry_at = time.monotonic() + max(0.1, self.poll_interval_sec)
 
     def _emit_stream_wrapper(self, wrapper):
         sid = int(wrapper.get("stream_id", 0))
@@ -138,8 +146,8 @@ class ArmLanClientNode(Node):
         with self._lock:
             if sid <= self._cursor_id:
                 return
+            self.events_pub.publish(String(data=json.dumps(ev, ensure_ascii=False)))
             self._cursor_id = sid
-        self.events_pub.publish(String(data=json.dumps(ev, ensure_ascii=False)))
 
     def _emit_state(self, state_dict):
         if not isinstance(state_dict, dict):
@@ -198,7 +206,6 @@ class ArmLanClientNode(Node):
         while not self._stop.is_set():
             try:
                 self._catch_up()
-                self._push_inventory_if_needed()
             except Exception:
                 pass
             self._stop.wait(self.poll_interval_sec)
@@ -244,17 +251,15 @@ class ArmLanClientNode(Node):
 
     def _tx_loop(self):
         while not self._stop.is_set():
-            item = None
-            need_inv = False
             with self._tx_cond:
-                while not self._tx_queue and not self._pending_inventory_push and not self._stop.is_set():
-                    self._tx_cond.wait(timeout=0.5)
                 if self._stop.is_set():
                     return
-                if self._pending_inventory_push:
-                    need_inv = True
-                if self._tx_queue:
-                    item = self._tx_queue.pop(0)
+                retry_in = self._inventory_retry_at - time.monotonic()
+                need_inv = self._pending_inventory_push and retry_in <= 0
+                if not self._tx_queue and not need_inv:
+                    self._tx_cond.wait(timeout=max(0.1, retry_in) if self._pending_inventory_push else None)
+                    continue
+                item = self._tx_queue.pop(0) if self._tx_queue else None
             if need_inv:
                 self._push_inventory_if_needed()
             if item is not None:

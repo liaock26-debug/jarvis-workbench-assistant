@@ -21,6 +21,7 @@ const context = vm.createContext({console, Date, JSON, Number, Set,
     requests.push([path,options?.body && JSON.parse(options.body)]);
     return {ok:true,json:async()=>path==='/api/session'?{session_id:'new-session'}:
       path==='/api/voice/devices'?{devices:[{id:'',label:'預設'},{id:'wasapi:14',label:'Windows 測試麥克風'}],warnings:[]}:
+      path==='/api/voice/capture'?{settings:{pause_seconds:1.5,max_seconds:25,start_seconds:0.3,floor_dbfs:-54},defaults:{pause_seconds:1.5,max_seconds:25,start_seconds:0.3,floor_dbfs:-54}}:
       path==='/api/tts'?{settings:{engine:'windows',speaker_id:58,speed:1.25,loudnorm:true,target_lufs:-13.5,gain_db:0,split_clauses:false},kokoro:{installed:true,variant:'kokoro-multi-lang-v1_1'},worker_ready:true}:
       path==='/api/identity'?{ok:true}:{session_id:'test-session',actor:'',identity_source:'speaker',
         speaker_diagnostics:{status:'unknown',score:.61,threshold:.65,score_gap:.02,scores:{second:.59,first:.61}},
@@ -67,5 +68,11 @@ const context = vm.createContext({console, Date, JSON, Number, Set,
   const ttsSaveReq=requests.filter(([path,b])=>path==='/api/tts'&&b?.action==='save').at(-1)[1];
   assert.equal(ttsSaveReq.settings.speaker_id,80);
   assert.equal(ttsSaveReq.settings.speed,1.4);
-  console.log('PASS chat UI microphone selection, score ranking/expiry, identity controls, TTS settings and interruption labels');
+  assert.equal(element('max_seconds').value,25);
+  element('pause_seconds').value='2.2';
+  await element('captureForm').onsubmit({preventDefault(){}});
+  assert.deepStrictEqual(requests.at(-1),['/api/voice/capture',{settings:{pause_seconds:2.2,max_seconds:25,start_seconds:0.3,floor_dbfs:-54}}]);
+  element('captureReset').onclick();
+  assert.equal(element('pause_seconds').value,1.5);
+  console.log('PASS chat UI capture settings, microphone selection, score ranking/expiry, identity controls, TTS settings and interruption labels');
 })().catch(error=>{console.error(error);process.exitCode=1});

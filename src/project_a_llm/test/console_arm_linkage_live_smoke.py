@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 from urllib.request import ProxyHandler, Request, build_opener
+from urllib.error import HTTPError
 
 from project_a_llm.inventory import initialize
 
@@ -238,6 +239,10 @@ def main():
             assert res_off and res_off[-1]["execution"] == "arm_disabled", res_off
             assert "尚未開啟" in turn_off["final"]
             assert db_row("P01") == ("A1", "A1")
+            denied_turn, unauthorized = chat_turn("把立可帶的預設位置改為 B3。")
+            assert unauthorized[-1]["execution"] == "rejected", unauthorized
+            assert "只有物品擁有者" in denied_turn["final"]
+            assert db_row("CT01") == ("B1", "B1")
             print("[PASS] Step 1: Arm linkage is OFF by default; movement requests are safely gated off")
 
             # 3. Single-node connection probe from Main Console
@@ -247,7 +252,60 @@ def main():
                 {"action": "probe", "remote_url": robot_url, "auth_token": "link-secret"},
             )
             assert probe["ok"] is True and probe["executor_online"] is True and probe["state"] == "IDLE", probe
+            assert probe["simulated"] is True
+            pushed = api(
+                admin_port,
+                "/api/arm-bridge",
+                {"action": "push_inventory", "remote_url": robot_url, "auth_token": "link-secret"},
+            )
+            assert pushed["pushed"] == 4, pushed
+            probe_after_push = api(
+                admin_port,
+                "/api/arm-bridge",
+                {"action": "probe", "remote_url": robot_url},
+            )
+            assert probe_after_push["inventory_match"] == "match" and probe_after_push["remote_inventory_count"] == 4
+            bridge_config = api(admin_port, "/api/arm-bridge")
+            assert bridge_config["has_token"] is True and "auth_token" not in bridge_config
             print("[PASS] Step 2: Single-node connection probe succeeded from Main Console")
+
+            def inventory_editor(data):
+                return api(admin_port, "/api/workbench-inventory", data)
+
+            def save_inventory(view, action, row):
+                return inventory_editor(dict(
+                    action=action, objects=[row], local_revision=view["local_revision"],
+                    remote_revision=view["remote_revision"], remote_url=view["remote_url"],
+                ))
+
+            def remote_pen():
+                return api(robot_port, "/api/arm/v1/inventory?object_id=P01",
+                           extra_headers={"X-Arm-Token": "link-secret"})["objects"][0]
+
+            original = inventory_editor({"action": "read", "compare_remote": True})
+            assert original["editable"] and original["remote"] == original["local"]
+            local_edit = save_inventory(original, "save", {"object_id": "P01", "location": "A2", "home_location": "A2"})
+            assert local_edit == {"saved": 1, "synced": False}
+            assert db_row("P01") == ("A2", "A2") and remote_pen()["location"] == "A1"
+            try:
+                save_inventory(original, "save", {"object_id": "P01", "location": "A3", "home_location": "A3"})
+            except HTTPError as error:
+                assert error.code == 400
+            else:
+                raise AssertionError("Stale editor revision was accepted")
+            edited = inventory_editor({"action": "read", "compare_remote": True})
+            result = inventory_editor(dict(
+                action="save_and_sync", objects=[], local_revision=edited["local_revision"],
+                remote_revision=edited["remote_revision"], remote_url=edited["remote_url"],
+            ))
+            assert result == {"saved": 0, "synced": True}
+            assert remote_pen()["location"] == remote_pen()["home_location"] == "A2"
+            aligned = inventory_editor({"action": "read", "compare_remote": True})
+            restored = save_inventory(aligned, "save_and_sync",
+                                      {"object_id": "P01", "location": "A1", "home_location": "A1"})
+            assert restored == {"saved": 1, "synced": True}
+            assert db_row("P01") == ("A1", "A1") and remote_pen()["location"] == "A1"
+            print("[PASS] Inventory editor: local edit, stale revision, remote publishing and readback")
 
             # 4. Enable cross-device arm linkage from Main Console!
             bridge_on = api(
@@ -262,6 +320,7 @@ def main():
                 },
             )
             assert bridge_on["enabled"] is True
+            assert not inventory_editor({"action": "read"})["editable"]
             until(
                 lambda: (s := api(chat_port, f"/api/state?session_id={sid}"))["arm_enabled"] is True
                 and s["arm"]["online"] is True
@@ -281,11 +340,30 @@ def main():
             _, r_home_rule = chat_turn("把我的筆的預設位置改為 A3")
             assert r_home_rule[-1]["execution"] == "updated"
             assert db_row("P01") == ("Workbrench", "A3")
-            time.sleep(0.4)  # allow lan_client to push updated home_location to remote robot
+            until(
+                lambda: any(
+                    row["location"] == "Workbrench" and row["home_location"] == "A3"
+                    for row in api(
+                        robot_port, "/api/arm/v1/inventory?object_id=P01",
+                        extra_headers={"X-Arm-Token": "link-secret"},
+                    )["objects"]
+                ),
+                desc="remote snapshot has updated P01 home without moving the object",
+            )
 
             _, r_store = chat_turn("把工作區的東西全部收回去")
             assert r_store[-1]["execution"] in ("simulated_completed", "completed"), r_store
+            assert r_store[-1]["receipts"][-1]["database_locations"] == {"P01": "A3"}
+            assert r_store[-1]["receipts"][-1]["database_location"] == "A3"
             assert db_row("P01") == ("A3", "A3")
+            snapshot = until(
+                lambda: s if (s := api(admin_port, "/api/state")["snapshot"])
+                and any(row["object_id"] == "P01" and row["location"] == "A3" for row in s["objects"])
+                else None,
+                desc="Main Console shows post-store SQLite snapshot",
+            )
+            assert snapshot["database"] == str(database.resolve())
+            until(lambda: remote_pen()["location"] == "A3", desc="remote inventory shows stored location")
 
             # 5c) Standalone `grab` (`pick`) into gripper + `place` from gripper + `home`!
             _, r_grab = chat_turn("幫我把我的橡皮擦夾起來就好")

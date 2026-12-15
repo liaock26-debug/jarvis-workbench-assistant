@@ -121,7 +121,9 @@ ros2 service call /project_a/workbench/inventory workbench_interfaces/srv/Invent
   "{action: objects, item: P01}"
 ```
 
-快照只傳物品 ID、名稱、擁有者 ID、`location` 和 `home_location`。閘道驗證快照後發布 `/project_a/workbench/state`，同時從記憶體提供 Inventory 查詢。收到對應的確認終態後，TM5 鏡像才更新；有已接受但結果未確認的任務時標為 `UNKNOWN`。本機 UI 用唯讀 SQLite 連線。再次按「發布」會以當下的本機測試資料取代鏡像，請先核對實物和資料。
+快照只傳物品 ID、名稱、擁有者 ID、`location` 和 `home_location`。閘道驗證快照後發布 `/project_a/workbench/state`，同時從記憶體提供 Inventory 查詢。TM5 鏡像依取放里程碑及終態更新；有已接受但結果未確認的任務時可標為 `UNKNOWN`。
+
+在 **Windows 測試 SQLite** 區可選物品，修改目前位置與預設歸位格，按 **儲存到本機 SQLite**。需要把搬運結果留下時，等 TM5 回到 `ONLINE / IDLE`，核對遠端鏡像與現場，再按 **將遠端庫存寫回本機 SQLite**。寫回涵蓋各件物品的目前位置和預設歸位格。**發布本機 SQLite 快照** 則把本機檔案的內容同步到 TM5。使用 `--db` 指定測試資料庫。
 
 ## 5. 歸還與實機驗收
 

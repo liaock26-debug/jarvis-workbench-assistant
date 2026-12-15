@@ -102,6 +102,8 @@ def make_fast_executor(**kwargs):
 def test_protocol_validation_and_zone_restrictions():
     cmd = build_command("handover", object_id="P01", source_location="A1", target_location="Workbrench")
     assert cmd["command"] == "handover"
+    assert cmd["timeout_sec"] == 120
+    assert build_command("home", timeout_sec=12)["timeout_sec"] == 12
 
     store_all = build_command("store")
     assert store_all["command"] == "store"

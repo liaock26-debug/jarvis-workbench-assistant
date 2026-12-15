@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis · 快速對話</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1140px;padding:24px;color:#172e36;background:#f2f6f5;font:16px/1.55 system-ui,sans-serif}
+header,.row,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:22px}
+h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:.04em}h2,small,label{font-size:14px;color:#536970;font-weight:500}
+a{color:#07695f}button,select,input{border:1px solid #c7d6d5;background:white;border-radius:10px;font:inherit;padding:9px 15px;max-width:100%;color:inherit}
+button{cursor:pointer;font-weight:600}button:hover{border-color:#128578}button:disabled{opacity:.45;cursor:default}
+.primary{background:#08685f;color:white;border-color:#08685f}.stop{color:#b42136;background:#fff6f6;border-color:#e0afb4}
+section,article{background:white;border:1px solid #dde6e4;padding:18px;border-radius:16px;min-width:0;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:16px 0}.grid b{display:block;font-size:21px;margin:6px 0}
+#info,#notice{display:block;margin-top:8px}#notice{color:#ad3420}#notice:empty{display:none}
+#phase{padding:5px 12px;background:#d5f3e9;color:#07695f;border-radius:20px;font-size:14px}
+#turns{overflow:auto;height:clamp(220px,36vh,540px);padding:10px 0;scrollbar-width:thin}
+.message{white-space:pre-wrap;padding:11px 16px;max-width:86%;width:fit-content;margin:6px 0 15px;border-radius:14px;background:#f0f4f6}
+.mine{background:#ddf5ed;margin-left:auto}.right{text-align:right}#text{flex:1;min-width:120px}
+footer{margin-top:14px}meter{width:100%;display:block;height:12px;margin-top:6px}
+@media(max-width:700px){body{padding:12px}.grid{grid-template-columns:1fr 1fr;gap:8px}.grid article:first-child{grid-column:1/-1}section,article{padding:12px}.grid b{font-size:17px}.row{gap:7px}button{padding:8px 10px}}
+</style>
+<header><h1>Jarvis · 快速對話</h1><div class="row"><button id="face" class="primary">開啟表情視窗 ↗</button><a href="/">完整主控台 ↗</a></div></header>
+<section><div class="row"><label for="profiles">啟動設定檔</label><select id="profiles"></select>
+<button class="primary" id="launch" disabled>載入並啟動</button><button id="refresh">重新讀取</button></div>
+<small id="info"></small><p id="notice" role="alert"></p></section>
+<div class="grid">
+<article><h2>手臂串流 <span id="backend"></span></h2><b id="arm">等待狀態</b><small id="armInfo"></small></article>
+<article><h2>聲紋辨識 <span id="source"></span></h2><b id="person">等待觀測</b><small id="score"></small></article>
+<article><h2>聲源方位</h2><b id="side">等待方向</b><small id="angle"></small></article>
+</div>
+<section>
+<div class="row"><strong id="phase">正在連線</strong><small id="model"></small><small id="level"></small></div>
+<meter min="-80" max="0" value="-80" id="meter" aria-label="麥克風音量"></meter>
+<small id="asr" style="display:block"></small><p id="error" style="color:#ac3322" role="status"></p>
+<div id="turns" role="log"></div>
+<form id="form"><input id="text" placeholder="輸入訊息，或啟用語音對話" autocomplete="off" maxlength="2000" required><button class="primary" id="send" disabled>送出</button></form>
+<footer class="row"><button id="voice" disabled>啟用語音</button><button id="wake" disabled>立即說話 / 打斷</button>
+<button class="stop" id="stop" disabled>暫停手臂</button><button id="resume" disabled>繼續</button><button id="abort" disabled>放棄放回</button></footer>
+</section>
+<script>
+const $=id=>document.getElementById(id),chat='/ui/chat/api/',sessionKey='workbench-chat-session';
+let profiles=[],sid=sessionStorage.getItem(sessionKey),voice=JSON.parse(sessionStorage.getItem('quick-voice')||'{}');
+let active=false,loading=false,previous='',busy=false;
+async function api(url,data){
+ const r=await fetch(url,{cache:'no-store',...(data?{method:'POST',headers:{'Content-Type':'application/json','X-Workbench':'1'},body:JSON.stringify(data)}:{})});
+ const j=await r.json();if(!r.ok)throw Object.assign(Error(j.error||r.status),{status:r.status});return j;
+}
+async function run(fn){$('notice').textContent='';try{await fn()}catch(e){$('notice').textContent=e.message}}
+let faceWindow;
+$('face').onclick=()=>{
+ if(!faceWindow||faceWindow.closed)faceWindow=window.open('/face','_blank','popup,width=1220,height=820,resizable=yes');
+ if(faceWindow)faceWindow.focus();
+ else $('notice').textContent='請允許此網站開啟彈出視窗。';
+};
+const current=()=>profiles[$('profiles').selectedIndex];
+function preview(){
+ const p=current();$('launch').disabled=!p||loading;
+ $('info').textContent=p?[p.database==='demo'?'資料庫副本':p.database,Object.keys(p.nodes).join(' · '),
+  'arm_lan' in p.nodes?p.arm.remote_url:'',p.voice.start_voice?'自動收音 · '+(p.voice.always_listen?'免喚醒':p.voice.wake_name):'手動開麥'].filter(Boolean).join('　/　'):
+ '尚無設定檔。請到完整主控台啟動節點後儲存配置。';
+}
+async function refresh(){
+ const data=await api('/api/profiles');profiles=data.profiles;
+ $('profiles').replaceChildren(...profiles.map(p=>new Option(p.name,p.name)));
+ const name=localStorage.getItem('quick-profile');if(profiles.some(p=>p.name===name))$('profiles').value=name;
+ if(data.errors.length)$('notice').textContent='無法讀取 '+data.errors.join('、');preview();
+}
+$('refresh').onclick=()=>run(refresh);$('profiles').onchange=preview;
+async function session(actor=''){
+ sid=(await api(chat+'session',{user_id:actor})).session_id;sessionStorage.setItem(sessionKey,sid);previous='';
+}
+function control(action){return api(chat+'voice',{...voice,action,session_id:sid})}
+$('launch').onclick=()=>run(async()=>{
+ const p=current();if(!p||loading)return;
+ if(active||busy)throw Error('請先關閉語音並等待本輪回覆完成');
+ const lan='arm_lan' in p.nodes;
+ if(lan&&!confirm('將啟用跨機手臂 '+p.arm.remote_url+'，並依設定啟動語音。確認工作區與連線目標？'))return;
+ loading=true;$('send').disabled=$('voice').disabled=$('wake').disabled=true;
+ $('phase').textContent='套用設定中';$('profiles').disabled=$('refresh').disabled=true;preview();$('launch').textContent='節點啟動中…';
+ try{
+  const result=await api('/api/profiles/launch',{name:p.name,confirm_url:lan?p.arm.remote_url:null});
+  localStorage.setItem('quick-profile',p.name);voice=result.voice;sessionStorage.setItem('quick-voice',JSON.stringify(voice));
+  if('chat' in result.nodes){
+   // ROS discovery may precede the HTTP listener by several seconds.
+   for(let i=0;;i++){
+    try{await session(voice.user_id);break}
+    catch(e){if(e.status!==503||i>=40)throw e;await new Promise(resolve=>setTimeout(resolve,300))}
+   }
+   $('phase').textContent='正在連接對話';
+   if(voice.start_voice){
+    for(let n=0;n<40;n++){
+     const state=await api(chat+'state?session_id='+encodeURIComponent(sid));
+     if(state.service_ready){await control('start');break}
+     if(n===39)throw Error('庫存服務尚未就緒，請確認後手動啟用語音');
+     await new Promise(resolve=>setTimeout(resolve,300));
+    }
+   }
+  }else $('notice').textContent='已啟動舊版 Agent。連續對話請切換至 Jarvis 設定檔。';
+ }finally{loading=false;$('profiles').disabled=$('refresh').disabled=false;$('launch').textContent='載入並啟動';preview()}
+});
+$('voice').onclick=()=>run(()=>control(active?'stop':'start'));
+$('wake').onclick=()=>run(()=>control('wake'));
+for(const command of ['stop','resume','abort'])$(command).onclick=()=>run(()=>api('/api/arm-bridge',{action:'arm_control',command}));
+$('form').onsubmit=e=>{e.preventDefault();run(async()=>{
+ if(loading||busy||!sid)return;
+ await api(chat+'chat',{session_id:sid,text:$('text').value,think:!!voice.think});$('text').value='';
+})};
+const phases={off:'文字待命',waiting_wake:'等待喚醒',listening:'請說話',recording:'正在收音',recognizing:'語音辨識中',loading_asr:'載入語音模型',
+ processing:'模型處理中',speaking_final:'正在回覆',other_session:'另一個會話使用中',error:'語音錯誤',empty:'等待語音',awakened:'已喚醒'};
+function sensors(s){
+ const b=s.arm_bridge,a=b.arm,o=s.speaker.observation||{},d=s.speaker.live_features?.direction||{};
+ $('backend').textContent=b.enabled?(b.backend==='lan'?'· LAN':'· 3D'):'';
+ $('arm').textContent=!b.enabled?'未串聯':a.online?[...new Set([a.state,a.phase].filter(Boolean))].join(' · ')||'已連線':'串流中斷';
+ $('armInfo').textContent=a.online?(a.error||'夾爪 '+(a.held_object||a.gripper||'—')):'等待狀態回傳';
+ for(const k of ['stop','resume','abort'])$(k).disabled=!b.enabled;
+ $('source').textContent='· '+({mock:'模擬',manual:'手動',voice_detect:'實測',auto:'自動'})[s.speaker.source];
+ $('person').textContent=o.user_id||'未確認';
+ $('score').textContent=[({recognized:'已辨識',unknown:'未達門檻',held:'保留上一位',pending:'辨識中'})[o.status]||s.speaker.worker_status?.message||'等待聲紋',Number.isFinite(o.score)?'分數 '+o.score.toFixed(3)+' / '+(o.threshold??'—'):''].filter(Boolean).join(' · ');
+ const area=o.location||d.work_area,angle=o.azimuth_deg??d.azimuth_deg;
+ $('side').textContent=({A:'A · 左側 Place_L',B:'B · 右側 Place_R'})[area]||'未確認';
+ $('angle').textContent=[Number.isFinite(angle)?angle.toFixed(1)+'°':'—',o.direction_status||d.status||''].join('  ');
+}
+function render(s){
+ const v=s.voice,d=v.diagnostics;active=v.active;busy=s.busy;
+ $('phase').textContent=busy?'模型處理中':phases[v.phase]||v.phase;
+ $('model').textContent=s.model+' · '+(s.service_ready?'庫存已連線':'等待庫存')+' · '+(s.actor||s.speaker_observation?.user_id||'未指定');
+ $('error').textContent=v.error||'';
+ const db=active&&d&&d.age_seconds<3?d.dbfs:null;
+ $('meter').value=db??-80;$('level').textContent=db==null?'':db+' dBFS';
+ $('voice').disabled=loading||v.phase==='other_session'||(!active&&busy);
+ $('voice').textContent=active?'關閉語音':'啟用語音';$('wake').disabled=!active||loading;
+ $('send').disabled=busy||loading;
+ const lines=s.turns.flatMap(t=>[['你',t.user],[t.assistant_name||'Jarvis',t.error||t.final||t.content||'正在處理…']]);
+ $('asr').textContent=v.last_transcript?'最近語音辨識 · '+v.last_transcript:'';
+ if(s.arm_enabled&&s.arm?.online&&s.arm.active_request_id){
+  const progress=s.arm.progress;
+  $('armInfo').textContent+=' · '+s.arm.active_request_id.slice(0,8)+(typeof progress==='number'?' · '+Math.round(progress*100)+'%':'');
+ }
+ const signature=JSON.stringify(lines);if(previous===signature)return;previous=signature;
+ const el=$('turns'),bottom=el.scrollHeight-el.scrollTop-el.clientHeight<70;
+ el.replaceChildren();
+ if(!lines.length)el.textContent='準備好了。可以說「我的筆在哪裡？」';
+ for(const [label,value] of lines){
+  const tag=document.createElement('small'),msg=document.createElement('div'),mine=label==='你';
+  tag.textContent=label;tag.style.display='block';tag.className=mine?'right':'';
+  msg.className='message'+(mine?' mine':'');msg.textContent=value;el.append(tag,msg);
+ }
+ if(bottom)el.scrollTop=el.scrollHeight;
+}
+async function poll(){
+ let online=false;
+ try{
+  const state=await api('/api/state');online=true;sensors(state);
+  if(loading)return;
+  if(!state.nodes.chat.online)throw Error('等待啟動 Jarvis');
+  if(!sid)await session();
+  const id=sid,s=await api(chat+'state?session_id='+encodeURIComponent(id));
+  if(!loading&&sid===id)render(s);
+ }catch(e){
+  if(e.message.includes('會話不存在'))sid=null;
+  $('phase').textContent=e.message;$('voice').disabled=$('wake').disabled=$('send').disabled=true;
+  $('meter').value=-80;$('level').textContent='';active=busy=false;
+  if(!online)for(const k of ['arm','person','side','armInfo','score','angle'])$(k).textContent='連線中斷';
+ }finally{setTimeout(poll,500)}
+}
+run(refresh);poll();
+</script></html>

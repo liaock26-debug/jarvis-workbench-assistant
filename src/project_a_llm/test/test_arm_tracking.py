@@ -88,6 +88,8 @@ def test_cross_device_non_simulated_store_and_abort_sync_sqlite():
         time.sleep(0.02)
     assert receipts[-1]["execution"] == "completed"
     assert receipts[-1]["simulated"] is False
+    assert receipts[-1]["database_locations"] == {"P01": "A3"}
+    assert receipts[-1]["database_location"] == "A3"
     assert db.execute("SELECT location FROM objects WHERE object_id='P01'").fetchone()[0] == "A3"
     assert db.execute("SELECT location FROM objects WHERE object_id='E01'").fetchone()[0] == "UNKNOWN"
 
@@ -128,3 +130,29 @@ def test_restart_marks_unfinished_unknown():
     tracker = ArmTracking(db)
     assert not tracker.busy()
     assert db.execute('SELECT location FROM objects').fetchone()[0] == 'UNKNOWN'
+
+
+@pytest.mark.parametrize('physical,occupied,expected,error', [
+    (True, False, 'A1', None),
+    (False, False, 'UNKNOWN', 'MISSING_VERIFIED_MILESTONE'),
+    (True, True, 'UNKNOWN', 'DATABASE_LOCATION_CONFLICT'),
+])
+def test_store_terminal_recovers_missing_place_event(physical, occupied, expected, error):
+    db = sqlite3.connect(':memory:')
+    db.row_factory = sqlite3.Row
+    db.execute('CREATE TABLE objects(object_id TEXT PRIMARY KEY, location TEXT, home_location TEXT)')
+    db.execute("INSERT INTO objects VALUES ('P01','Workbrench','A1'), ('E01',?,'A4')",
+               ('A1' if occupied else 'A4',))
+    tracker = ArmTracking(db)
+    common = dict(schema_version='1.0', boot_id='robot', request_id='store-1', simulated=False)
+    tracker.consume(dict(common, seq=1, event='accepted', request=dict(command='store', object_ids=['P01'])))
+    tracker.consume(dict(common, seq=2, event='pick_completed', object_id='P01'))
+    terminal = dict(common, seq=4, event='task_completed', outcome='SUCCEEDED', held_object=None,
+                    physical_completion=physical, store_result=dict(stored_objects=[
+                        dict(object_id='P01', source_location='Workbrench', target_location='A1')]))
+    receipt = tracker.consume(terminal)
+    assert receipt['error'] == error
+    assert receipt['database_locations'] == ({'P01': expected} if error is None else {})
+    assert db.execute("SELECT location FROM objects WHERE object_id='P01'").fetchone()[0] == expected
+    assert tracker.consume(terminal) == receipt
+    assert not tracker.busy()

@@ -7,6 +7,8 @@ import uuid
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
+from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC
+
 
 class ChatArm:
     def __init__(self, node):
@@ -197,13 +199,12 @@ class ChatArm:
         for index, spec in enumerate(dispatch_items):
             rid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"arm-v1/{turn_id}/{index}/{spec}"))
             cmd_name = spec.get("command", "handover")
-            default_to = 120 if cmd_name == "store" else (45 if cmd_name == "home" else 90)
             request = dict(
                 schema_version="1.0",
                 request_id=rid,
                 command=cmd_name,
                 sent_at=time.time(),
-                timeout_sec=min(default_to, max(1, deadline - time.monotonic())),
+                timeout_sec=min(DEFAULT_ACTION_TIMEOUT_SEC, max(1, deadline - time.monotonic())),
             )
             if actor:
                 request["user_id"] = actor

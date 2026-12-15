@@ -165,9 +165,9 @@ ros2 topic echo /project_a/arm/v1/event
 
 對面組員收到我們的命令時，重點欄位如下（位置使用 A1–A4、B1–B4、Workbrench、Place_L、Place_R）：
 
-- **`handover`**：`{"schema_version":"1.0","request_id":"...","command":"handover","sent_at":...,"timeout_sec":90,"user_id":"U_A","object_id":"P01","source_location":"A1","target_location":"Workbrench"}`
-- **`pick`**：`{"schema_version":"1.0","request_id":"...","command":"pick","sent_at":...,"timeout_sec":60,"object_id":"P01","source_location":"A1"}`
-- **`place`**：`{"schema_version":"1.0","request_id":"...","command":"place","sent_at":...,"timeout_sec":60,"object_id":"P01","target_location":"Place_R"}`
+- **`handover`**：`{"schema_version":"1.0","request_id":"...","command":"handover","sent_at":...,"timeout_sec":120,"user_id":"U_A","object_id":"P01","source_location":"A1","target_location":"Workbrench"}`
+- **`pick`**：`{"schema_version":"1.0","request_id":"...","command":"pick","sent_at":...,"timeout_sec":120,"object_id":"P01","source_location":"A1"}`
+- **`place`**：`{"schema_version":"1.0","request_id":"...","command":"place","sent_at":...,"timeout_sec":120,"object_id":"P01","target_location":"Place_R"}`
 - **`home`**：`{"schema_version":"1.0","request_id":"...","command":"home","sent_at":...,"timeout_sec":30}`
 
 ### 方式一（推薦組員採用）：繼承 `ArmHardwareDriver`，免寫狀態機與 JSON 驗證

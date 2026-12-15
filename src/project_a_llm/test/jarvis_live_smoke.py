@@ -48,7 +48,7 @@ foreach ($item in $items) {
 '''
             fixtures = [("wake", wake_name, "en-US"),
                         ("query", "我的筆在哪裡？請詳細說明目前位置、物主、歸位位置和如何把它歸位。", "zh-TW"),
-                        ("followup", "那它的預設歸位位置呢？", "zh-TW"), ("end", "任務結束", "zh-TW")]
+                        ("followup", "那它的預設歸位位置呢？", "zh-TW"), ("end", "好就這樣就好", "zh-TW")]
             if arm_test:
                 fixtures[1] = ('query', '幫我把我的筆拿到工作檯桌面。', 'zh-TW')
             payload = [{"text": text, "culture": culture, "path": subprocess.check_output(

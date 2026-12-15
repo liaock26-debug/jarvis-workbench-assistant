@@ -1,6 +1,8 @@
 {
   "enable_speaker_recognition": true,
   "enable_localization": false,
+  "array_config": "config/array_level.json",
+  "localization_method": "speech_level",
   "devices": [],
   "sample_rate_hz": 48000,
   "database": "data/speakers.json",

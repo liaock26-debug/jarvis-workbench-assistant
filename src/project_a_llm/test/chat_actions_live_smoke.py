@@ -53,11 +53,12 @@ def main():
                     rclpy.spin_once(probe, timeout_sec=.1)
                     if api("/api/state?session_id="+sid)["service_ready"]:
                         break
-                def turn(text, action, expected_inventory=None):
-                    tid = api("/api/chat", {"session_id":sid,"text":text})["turn_id"]
+                def turn(text, action, expected_inventory=None, *, session_id=None):
+                    session = session_id or sid
+                    tid = api("/api/chat", {"session_id":session,"text":text})["turn_id"]
                     for _ in range(1600):
                         rclpy.spin_once(probe, timeout_sec=.1)
-                        state = api("/api/state?session_id="+sid)
+                        state = api("/api/state?session_id="+session)
                         if not state["busy"]:
                             break
                     else:
@@ -93,7 +94,8 @@ def main():
                     assert position("E01")[0]=="Workbrench"
                     turn("清理桌面。", "tidy")
                     assert position("P01")[0]=="A1" and position("E01")[0]=="A4"
-                    turn("把立可帶的預設位置改為 B3。", "set_home")
+                    sid_b = api("/api/session", {"user_id":"U_B"})["session_id"]
+                    turn("把立可帶的預設位置改為 B3。", "set_home", session_id=sid_b)
                     assert position("CT01")[1]=="B3"
                     turn("把立可帶放到左交付區。", "place")
                     assert position("CT01")[0]=="Place_L"

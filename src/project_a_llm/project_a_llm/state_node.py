@@ -23,6 +23,7 @@ class StateNode(Node):
         path = Path(self.declare_parameter("db_path", os.getenv(
             "PROJECT_A_DB", "/mnt/d/Robotics/project_a_ws/data/workbench.sqlite3")).value)
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.db_path = path.resolve()
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         initialize(self.db)
@@ -70,7 +71,7 @@ class StateNode(Node):
             if receipt:
                 self.refresh(force=True)
                 self.arm_result.publish(String(data=json.dumps(receipt, ensure_ascii=False)))
-                if receipt['execution'] == 'tracking_error':
+                if receipt['execution'] == 'tracking_error' and receipt.get('milestone') != 'task_completed':
                     self.arm_control.publish(String(data=json.dumps(dict(schema_version='1.0',
                         request_id=str(uuid.uuid4()), command='cancel', sent_at=time.time(),
                         target_request_id=receipt['request_id']))))
@@ -84,6 +85,7 @@ class StateNode(Node):
                 self.db.execute("BEGIN")
                 snapshot = {table: rows(self.db.execute(f"SELECT * FROM {table} ORDER BY 1"))
                             for table in ("objects", "users", "locations")}
+                snapshot["database"] = str(self.db_path)
             self.publisher.publish(String(data=json.dumps(snapshot, ensure_ascii=False)))
             self.version = version
 

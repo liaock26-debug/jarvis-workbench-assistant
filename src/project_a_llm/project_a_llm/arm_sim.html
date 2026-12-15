@@ -26,7 +26,9 @@ function loadLayout(locations){
  }
  $('target').value='Workbrench';
 }
-async function api(path,data){const response=await fetch(path,data?{method:'POST',headers:{'Content-Type':'application/json','X-Arm-Sim':'1'},body:JSON.stringify(data)}:{cache:'no-store'});const out=await response.json();if(!response.ok)throw Error(typeof out.error==='object'?out.error.code+': '+out.error.message:out.error||'Request rejected');return out;}
+const apiBase=(typeof location!=='undefined'&&location.pathname&&location.pathname!=='/')?location.pathname.replace(/\/?$/,'/'):'/';
+const apiUrl=p=>apiBase+p.replace(/^\//,'');
+async function api(path,data){const response=await fetch(apiUrl(path),data?{method:'POST',headers:{'Content-Type':'application/json','X-Arm-Sim':'1'},body:JSON.stringify(data)}:{cache:'no-store'});const out=await response.json();if(!response.ok)throw Error(typeof out.error==='object'?out.error.code+': '+out.error.message:out.error||'Request rejected');return out;}
 function envelope(command){return {schema_version:'1.0',request_id:crypto.randomUUID(),command,sent_at:Date.now()/1000};}
 async function send(command){let request={...envelope(command),timeout_sec:120,user_id:'SIM_OPERATOR'};const rawObj=$('object').value.trim();if(['pick','place','handover'].includes(command))request.object_id=rawObj;if(command==='store'&&rawObj)request.object_ids=rawObj.split(/[\s,，]+/).filter(Boolean);if(['pick','handover'].includes(command))request.source_location=$('source').value;if(['place','handover'].includes(command))request.target_location=$('target').value;$('raw').value=JSON.stringify(request,null,2);await action(()=>api('/api/command',request));}
 async function action(fn){try{const out=await fn();$('reply').textContent=JSON.stringify(out,null,2);$('feedback').textContent='請求已接受；以事件與最終任務結果為準。';await poll();}catch(e){$('feedback').textContent=e.message;}}

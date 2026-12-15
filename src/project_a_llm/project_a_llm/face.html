@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis · 語音舞台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;overflow:hidden;color:#effaff;background:radial-gradient(ellipse at 48% 37%,#112e60 0%,#091a39 37%,#040c20 68%,#020611 100%);font:16px/1.55 "Segoe UI","Microsoft JhengHei UI",sans-serif;height:100dvh}
+canvas{position:absolute;inset:0;pointer-events:none;width:100%;height:100%}
+header{position:absolute;top:clamp(16px,4.5vh,58px);left:4vw;right:4vw;display:flex;justify-content:space-between;align-items:start}
+aside{display:grid;gap:8px;font:700 clamp(14px,1.35vw,21px)/1.3 "Arial Rounded MT Bold","Microsoft JhengHei UI",sans-serif;letter-spacing:.045em}
+aside div{display:flex;align-items:center;gap:.65em;min-height:2.15em;padding:5px 1em 5px .72em;background:#142d524d;border:1px solid #a9deff21;border-radius:2em;width:fit-content;max-width:55vw;backdrop-filter:blur(12px)}
+aside span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+svg{height:1.16em;width:1.16em;fill:none;stroke:currentColor;stroke-width:1.85;stroke-linejoin:round;stroke-linecap:round;flex:none}
+aside svg{color:#70ecff}aside div:nth-child(2) svg{color:#a0afff}aside div:nth-child(3) svg{color:#cdadff}
+nav{display:flex;gap:10px;transition:opacity .4s}button{color:#d8ebff;background:#89afff10;border:1px solid #9ccaff38;cursor:pointer;border-radius:50%;font-size:18px;width:46px;height:46px;display:grid;place-items:center}
+button:hover,button:focus-visible{color:white;background:#739aff40}nav.hidden:not(:hover):not(:focus-within){opacity:0}
+main{position:absolute;top:65%;width:100%;text-align:center;pointer-events:none}
+h1{font-size:clamp(13px,1.25vw,21px);letter-spacing:.32em;text-indent:.32em;text-transform:uppercase;font-weight:600;margin:0;color:#cceaff}
+#phase{display:inline-flex;align-items:center;gap:.68em;font-size:clamp(14px,1.45vw,23px);letter-spacing:.09em;color:#c0d3eb;margin-top:.28em}
+#phase:before{content:"";border-radius:50%;width:.4em;height:.4em;background:var(--accent,#66e3ff);box-shadow:0 0 14px var(--accent,#66e3ff)}
+section{position:absolute;bottom:5%;left:50%;transform:translateX(-50%);width:min(78vw,1060px);border-radius:clamp(20px,2.4vw,36px);background:linear-gradient(112deg,#29426761,#1f315240 60%,#352f5f47);border:1px solid #badcff25;box-shadow:0 18px 70px #01051052,inset 0 1px 0 #d6f5ff12;backdrop-filter:blur(25px);overflow:hidden}
+#captions{height:20dvh;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;padding:1.5vh 3vw;mask-image:linear-gradient(transparent,#000 14%,#000 92%,transparent);display:flex;flex-direction:column;gap:1.2vh;font-size:clamp(17px,min(2.05vw,3.2vh),40px);text-align:center;letter-spacing:.035em;line-height:1.55;overflow-wrap:anywhere}
+#captions::-webkit-scrollbar{display:none}p{margin:0;flex:none;white-space:pre-line}p:first-child{margin-top:auto}p:last-child{margin-bottom:auto}
+p.user{color:#9cb9d6;font-size:.76em}p.older{opacity:.45}p.wait{color:#9fbada;font-size:.85em}
+#follow{position:absolute;bottom:10px;right:12px;background:#183452}button[hidden]{display:none}
+@media(max-width:650px){section{width:92vw}aside{font-size:13px;gap:4px}header{top:2.6vh}button{width:38px;height:38px}main{top:62%}#captions{height:22dvh;padding:2vh 5vw}}
+@media(max-height:560px){aside{font-size:12px;gap:3px}main{top:64%}h1,#phase{font-size:13px;margin:0 7px;display:inline-flex}#captions{font-size:16px}section{bottom:4%}}
+</style>
+<canvas aria-hidden="true"></canvas>
+<header>
+<aside>
+<div title="手臂狀態"><svg viewBox="0 0 24 24"><path d="M3 21h13M6 21l2-7m5 7-2-7M8 9 13 4l4 2-6 6M17 6l2 3m-3 2 3-2 3 2m-6 0v3m6-3v3"/><circle cx="9" cy="12" r="3"/></svg><span id="arm">手臂 · 等待連線</span></div>
+<div title="目前使用者"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></svg><span id="user">等待辨識</span></div>
+<div title="聲源方位"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16.5 7.5-2.6 6.4-6.4 2.6 2.6-6.4Z"/></svg><span id="side">方位未確認</span></div>
+</aside>
+<nav><button id="full" title="全螢幕 (F)" aria-label="切換全螢幕"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></svg></button>
+<button id="close" title="關閉表情視窗" aria-label="關閉表情視窗"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg></button></nav></header>
+<main><h1 id="name">Jarvis</h1><div id="phase">正在連線</div></main>
+<section><div id="captions" tabindex="0" role="log" aria-label="對話字幕"></div><button id="follow" hidden title="回到最新字幕">↓</button></section>
+<script>
+const $=id=>document.getElementById(id), log=$('captions'), nav=document.querySelector('nav');
+function put(id,value){if($(id).textContent!==value)$(id).textContent=value}
+async function full(){
+ try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}
+ catch{put('phase','請按 F11 切換全螢幕')}
+}
+$('full').onclick=full;$('close').onclick=()=>window.close();
+document.addEventListener('dblclick',e=>{if(!e.target.closest('button,section'))full()});
+document.addEventListener('keydown',e=>{if(e.key.toLowerCase()==='f'&&!e.repeat&&!e.ctrlKey&&!e.metaKey)full()});
+let timer;
+function showNav(){nav.classList.remove('hidden');clearTimeout(timer);timer=setTimeout(()=>nav.classList.toggle('hidden',!!document.fullscreenElement),2500)}
+document.addEventListener('pointermove',showNav);document.addEventListener('fullscreenchange',showNav);
+let mode='idle', levels=[],sampleAt=0,mic=0, last='',follow=true,sessionId='',admin,connected=false;
+const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function sink(){log.scrollTo({top:log.scrollHeight,behavior:reduced?'instant':'smooth'})}
+function track(on){follow=on;$('follow').hidden=on}
+log.addEventListener('wheel',e=>{if(e.deltaY<0)track(false)},{passive:true});
+log.addEventListener('touchstart',()=>track(false),{passive:true});
+log.addEventListener('keydown',e=>{if(['PageUp','Home','ArrowUp'].includes(e.key))track(false)});
+log.onscroll=()=>{if(log.scrollHeight-log.scrollTop-log.clientHeight<6)track(true)};
+$('follow').onclick=()=>{track(true);sink()};
+function captions(s){
+ const lines=[];
+ for(const t of (s.turns||[]).slice(-8)){
+  if(t.user)lines.push(['user',t.user]);
+  const reply=t.error||t.final||t.content;
+  if(reply)lines.push(['reply',reply]);
+ }
+ const v=s.voice||{};
+ if(mode==='talk'&&v.spoken_text&&(!lines.length||!lines.at(-1)[1].includes(v.spoken_text)))lines.push(['reply',v.spoken_text]);
+ if(!lines.length)lines.push(['wait',v.last_transcript||(!connected?'等待快速對話連線':v.active?'正在等待你的聲音':'請從快速對話頁啟用語音或輸入訊息')]);
+ const key=JSON.stringify(lines);if(key===last)return;last=key;
+ const top=log.scrollTop;
+ log.replaceChildren(...lines.map(([role,value],i)=>{
+  const p=document.createElement('p');p.className=role+(i<lines.length-2?' older':'');p.textContent=value;return p;
+ }));
+ if(follow)sink();else log.scrollTop=top;
+}
+function session(){
+ try{if(window.opener&&!window.opener.closed)return window.opener.sessionStorage.getItem('workbench-chat-session')}
+ catch{}
+ return sessionStorage.getItem('workbench-chat-session');
+}
+async function get(path){
+ const r=await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(3000)});
+ if(!r.ok)throw Error(r.status);return r.json();
+}
+function status(s){
+ const b=admin?.arm_bridge,a=b?.arm,sp=admin?.speaker,o=sp?.observation||{},d=sp?.live_features?.direction||{};
+ const state=({IDLE:'待命',MOVING:'移動中',RUNNING:'執行中',PAUSED:'已暫停',ERROR:'異常',FAULT:'異常',BUSY:'忙碌中'})[a?.state]||a?.state||a?.phase||'已連線';
+ put('arm',!b?'手臂 · 離線':!b.enabled?'手臂 · 未串聯':!a.online?'手臂 · 斷線':(b.backend==='sim_3d'?'模擬手臂':'手臂')+' · '+(a.error?'異常':state));
+ const id=s?.identity_source==='speaker'?s.speaker_observation?.user_id:s?.actor||o.user_id;
+ const u=admin?.snapshot?.users?.find(x=>x.user_id===id);
+ put('user',u?.name||id||'等待辨識');
+ const area=o.location||d.work_area,angle=o.azimuth_deg??d.azimuth_deg;
+ put('side',(({A:'左側',B:'右側'})[area]||'方位未確認')+(Number.isFinite(angle)?' · '+Math.round(angle)+'°':''));
+}
+function render(s){
+ connected=!!s;status(s);
+ const v=s?.voice||{},p=v.phase;
+ const talk=v.playing??['speaking_final','progress_speech','notice','interruption_reply'].includes(p);
+ const think=s?.busy||['processing','recognizing','transcript','speaking_final','progress_speech'].includes(p);
+ mode=talk?'talk':think?'think':p==='recording'?'hear':['listening','empty','awakened'].includes(p)?'listen':'idle';
+ levels=v.speech_levels||[];sampleAt=performance.now();
+ mic=Math.max(0,Math.min(1,((v.diagnostics?.dbfs??-80)+60)/45));
+ put('name',s?.assistant_name||'Jarvis');
+ put('phase',!s?'等待連線':v.error?'語音異常':({talk:'正在回覆',think:p==='recognizing'?'辨識中':'思考中',hear:'正在聆聽',listen:'請說話',idle:({waiting_wake:'等待喚醒',loading_asr:'準備語音中',other_session:'其他會話使用中'})[p]||'待命中'})[mode]);
+ $('phase').style.setProperty('--accent',mode==='think'?'#c69cff':mode==='talk'?'#71ffe4':'#72cfff');
+ captions(s||{});
+}
+async function sensors(){
+ try{admin=await get('/api/state')}catch{admin=null}
+ setTimeout(sensors,750);
+}
+async function poll(){
+ const id=session();
+ if(id!==sessionId){sessionId=id;track(true);last='';if(id)sessionStorage.setItem('workbench-chat-session',id)}
+ try{
+  const s=id?await get('/ui/chat/api/state?session_id='+encodeURIComponent(id)):null;
+  if(session()===id)render(s);
+ }catch{render(null)}
+ setTimeout(poll,mode==='talk'||mode==='think'?160:350);
+}
+sensors();poll();
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d'),tau=Math.PI*2;
+let W,H,R,Y,energy=0,thought=0;
+function resize(){
+ W=innerWidth;H=innerHeight;
+ const ratio=Math.min(devicePixelRatio,2);
+ canvas.width=W*ratio;canvas.height=H*ratio;ctx.setTransform(ratio,0,0,ratio,0,0);
+ R=Math.min(W*.29,H*.208);Y=H*(W<=650?.405:.388);
+}
+resize();addEventListener('resize',resize);
+const {sin,cos,pow}=Math;
+function gradient(g,stops){stops.forEach(([pos,c])=>g.addColorStop(pos,c));return g}
+function ball(x,y,r,fill){
+ ctx.fillStyle=fill;ctx.beginPath();ctx.arc(x,y,r,0,tau);ctx.fill();
+}
+function halo(x,y,r,color){
+ ball(x,y,r,gradient(ctx.createRadialGradient(x,y,0,x,y,r),[[0,color],[1,color.slice(0,7)+'00']]));
+}
+const dust=Array.from({length:185},()=>[Math.random(),Math.random(),Math.random(),Math.random()*tau]);
+function waves(t,amp){
+ const w=W/R/2;
+ const line=gradient(ctx.createLinearGradient(-w,0,w,0),[[0,'#336dff00'],[.15,'#2975ff'],[.36,'#31efff'],[.62,'#7e98ff'],[.83,'#a66aff'],[1,'#4527ff00']]);
+ ctx.strokeStyle=line;
+ for(let j=0;j<32;j++){
+  const f=j/31,k=f*2-1;
+  ctx.globalAlpha=(j%10===0?.48:.09)*(0.62+amp);
+  ctx.lineWidth=(j%10===0?1.4:.7)/R;
+  ctx.beginPath();
+  for(let i=0;i<=360;i++){
+   const x=w*(i/180-1),a=Math.abs(x);
+   const env=Math.exp(-pow((a-1.38)/1.05,2))*.85+.16;
+   const u=sin(x*3.9+t*1.6+f*2.6)+.6*sin(x*6.7-t*1.2+f*1.3)+.32*sin(x*11.1+t*2.1+k);
+   const y=env*((.09+amp*.31)*u+.15*k*cos(x*2+t)+amp*.09*sin(29*x+t*7+f))+.05*sin(3*x-t);
+   ctx.lineTo(x,y);
+  }
+  ctx.stroke();
+ }
+ ctx.globalAlpha=1;
+}
+function orb(t,amp){
+ const breathe=1+.02*sin(t*1.6)+.042*amp;
+ ctx.scale(breathe,breathe);
+ halo(0,0,1.62,'#277aff90');halo(-.56,-.32,.97,'#00e1ff6a');halo(.5,.55,.89,'#8e50ff74');
+ ctx.globalCompositeOperation='source-over';
+ ball(0,0,1,gradient(ctx.createRadialGradient(-.12,-.12,.03,0,0,1),[[0,'#061630'],[.58,'#081b40'],[.81,'#0e3477'],[.94,'#1156be'],[1,'#68cfff']]));
+ ctx.save();ctx.clip();
+ ctx.globalCompositeOperation='lighter';
+ halo(-.55,-.81,.76,'#20ccffaf');halo(.63,.8,.74,'#9a48ffcc');halo(.12,.95,.48,'#004aff66');
+ for(let j=0;j<62;j++){
+  const f=j/61,rot=t*.44+f*.88;
+  ctx.beginPath();
+  for(let i=0;i<=200;i++){
+   const a=tau*i/200;
+   const r=.93+.055*cos(3*a+rot*2+f*3)+.043*sin(a*5-rot*3)+.035*cos(2*a+rot+f*4)+amp*.042*sin(9*a+f*2+t*6);
+   ctx.lineTo(r*cos(a),r*sin(a));
+  }
+  ctx.lineWidth=(j%20===0?1.35:.75)/R;
+  ctx.strokeStyle=j%20===0?'#7cdeff90':j<32?'#33acff14':'#af79ff10';ctx.stroke();
+ }
+ ctx.restore();
+ ctx.strokeStyle='#a0ebffbb';ctx.lineWidth=1.1/R;ctx.beginPath();ctx.arc(0,0,.997,0,tau);ctx.stroke();
+ ctx.globalCompositeOperation='lighter';
+ for(let j=0;j<3;j++){
+  ctx.beginPath();ctx.strokeStyle=['#70ecff8a','#999dff77','#7cafff44'][j];ctx.lineWidth=1/R;
+  ctx.ellipse(0,0,1.065+j*.027,1.015+j*.017,t*(j%2?.32:-.23)+j,0,tau);ctx.stroke();
+ }
+ for(let i=0;i<124;i++){
+  const a=tau*i/124+t*.12, r=1.18+.016*cos(4*a+t);
+  ball(r*cos(a),r*sin(a),i%10===0?.008:.0035,i%10===0?'#99faffaa':'#84aaff6a');
+ }
+ const blink=reduced?1:1-.96*Math.pow(Math.max(0,cos(t*1.55)),150);
+ ctx.globalAlpha=1-thought;
+ const head=sin(t*1.45)*.022;
+ ctx.translate(sin(t*.86)*.032,head);
+ ctx.shadowBlur=R*.12;ctx.shadowColor='#36daff';ctx.lineWidth=.119;ctx.lineCap='round';
+ ctx.strokeStyle=gradient(ctx.createLinearGradient(0,-.29,0,.3),[[0,'#ebffff'],[.62,'#82f8ff'],[1,'#8abaff']]);
+ for(const x of [-.285,.285]){
+  const h=(.108+(mode==='hear'?.025:0))*blink;
+  ctx.beginPath();ctx.moveTo(x,-.11-h);ctx.lineTo(x,-.11+h);ctx.stroke();
+ }
+ ctx.lineWidth=.044;ctx.beginPath();
+ ctx.moveTo(-.138,.177);ctx.quadraticCurveTo(0,.30+amp*.1,.138,.177);
+ if(mode==='talk'){ctx.quadraticCurveTo(0,.29-amp*.2,-.138,.177);ctx.fillStyle='#6bf3ff';ctx.fill()}
+ ctx.stroke();
+ ctx.globalAlpha=thought;
+ for(let i=0;i<3;i++){
+  const h=pow(Math.max(0,sin(5*t-i*.86)),2);
+  ball((i-1)*.265,.04-.19*h,.068+.016*h,['#90ffff','#a2caff','#ceacff'][i]);
+ }
+ ctx.globalAlpha=1;ctx.shadowBlur=0;
+}
+let frame=0;
+function draw(ms){
+ requestAnimationFrame(draw);
+ if(ms-frame<(reduced?120:25))return;frame=ms;
+ const t=reduced?1:ms*.001;
+ const peak=levels[Math.floor((ms-sampleAt)/40)]??(levels.length?0:.35+.22*sin(11*t));
+ const target=mode==='talk'?.14+.86*Math.sqrt(peak):mode==='hear'?mic*.72:mode==='listen'?.13:0;
+ energy+=(target-energy)*.34;thought+=((mode==='think'?1:0)-thought)*.32;
+ const amp=reduced?0:energy;
+ ctx.clearRect(0,0,W,H);ctx.save();
+ ctx.globalCompositeOperation='lighter';
+ for(const [x,y,size,phase] of dust){
+  ctx.globalAlpha=(.11+.13*(1+sin(t+phase)))*size;
+  ball(W*x+6*sin(t*.4+phase),H*y+9*cos(t*.3+phase),.4+size*1.1,'#91ceff');
+ }
+ ctx.globalAlpha=1;
+ ctx.translate(W/2,Y);ctx.scale(R,R);
+ waves(t,amp);orb(t,amp);
+ ctx.restore();
+}
+requestAnimationFrame(draw);
+</script></html>

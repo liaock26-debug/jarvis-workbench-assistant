@@ -3,13 +3,53 @@
 <title>工作台控制室</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#edf1ed;color:#183538;font:15px/1.5 "Inter","Microsoft JhengHei",sans-serif}header{background:#103e40;color:white;padding:28px max(5vw,20px);display:flex;align-items:center;justify-content:space-between}h1,h2,h3,p{margin:0}h1{font-size:28px}h2{font-size:19px;margin-bottom:16px}main{max-width:1380px;margin:24px auto;padding:0 3%;display:grid;grid-template-columns:1fr 1.2fr;gap:18px}section{background:#fff;border:1px solid #cfdad5;border-radius:15px;padding:22px;min-width:0}button,select,input,textarea{font:inherit;border:1px solid #bccbc6;border-radius:7px;padding:7px 10px;background:white;color:inherit}button{cursor:pointer}button:disabled{opacity:.45;cursor:default}button.primary{background:#126961;color:white;border-color:#126961}.row,.head{display:flex;align-items:center;justify-content:space-between;gap:10px}.row{padding:9px 0;border-top:1px solid #e0e6e1}.row small,small{display:block;color:#57716e}.head{margin-bottom:14px}.head h2{margin:0}.nodes small,.id{font-family:Consolas,monospace}.online{color:#12705a}.zones{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));grid-template-areas:". a a b b ." "left left desk desk right right";gap:10px}.zone{overflow-wrap:anywhere}.zone{background:#f2f5ee;padding:12px;border-radius:9px}.zone h3{font-size:15px;color:#21675e;margin-bottom:6px}.slot{padding:5px 0}.zone.storage{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px}.zone.storage h3{grid-column:1/-1}.id{color:#5d716e;font-size:12px}textarea{width:100%;resize:vertical;margin:8px 0}.formrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.formrow input{width:75px}pre{background:#152c30;color:#d9e9dd;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:245px;overflow:auto;border-radius:7px;font:13px/1.5 Consolas,monospace}a{color:#19635f}#feedback{color:#873b16;font-weight:600}#feedback:not(:empty){padding:10px 5%}#last{font-size:12px}.wide{grid-column:1/-1}@media(max-width:850px){main{grid-template-columns:1fr}.wide{grid-column:auto}header{padding:18px}section{padding:15px}}
-#liveSpeakerForm{margin:16px 0}#liveSpeakerForm h3{font-size:16px;margin:12px 0 6px}.live-fields input{width:92px}#liveMappings{margin:10px 0}.node-category h3{font-size:15px;padding:9px 0;color:#21675e}
-.speaker-scores{margin:14px 0}.speaker-scores h3{margin-bottom:4px}.speaker-scores table{width:100%;border-collapse:collapse;margin-top:8px}.speaker-scores td,.speaker-scores th{padding:6px 8px;text-align:left;border-bottom:1px solid #e0e6e1}.speaker-scores td:nth-child(2){font-variant-numeric:tabular-nums}
+#liveSpeakerForm{margin:14px 0}#liveSpeakerForm h3{font-size:16px;margin:12px 0 6px}.live-fields input{width:92px}#liveMappings{margin:10px 0}.node-category h3{font-size:15px;padding:9px 0;color:#21675e}
+.voice-top-grid{display:grid;grid-template-columns:1.4fr 1fr;gap:14px;margin:14px 0;align-items:stretch}
+.live-result{display:grid;grid-template-columns:repeat(2,minmax(190px,1fr));gap:10px}.live-cell{background:#f6f9f6;border:1px solid #d4ded6;border-left:5px solid #9aa9a0;border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}.live-cell span{font-size:12px;color:#5b6f6a}.live-cell strong{font-size:20px;line-height:1.3;word-break:break-all}.live-cell small{color:#5b6f6a}.live-cell.ok{border-left-color:#1f8a5b}.live-cell.warn{border-left-color:#c98a12}.live-cell.bad{border-left-color:#b23b3b}.live-cell.left strong{color:#1f5fa8}.live-cell.right strong{color:#a8521f}
+.compass-card{background:#f6f9f6;border:1px solid #d4ded6;border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center}
+.compass-card canvas{width:100%;max-width:300px;height:175px;display:block}
+.compass-headline{font-size:20px;font-weight:700;color:#124e48}.compass-headline.left{color:#1f5fa8}.compass-headline.right{color:#a8521f}
+.profile-map-card{background:#f4f8f6;border:1px solid #cce0d9;border-radius:10px;padding:14px 16px;margin:12px 0}
+.profile-map-card h3{font-size:16px;color:#144f49;margin-bottom:4px}
+#liveMappings{display:flex;flex-wrap:wrap;gap:10px;margin:10px 0}#liveMappings label{display:flex;align-items:center;gap:7px;background:#fff;border:1px solid #c7d8d2;border-radius:8px;padding:6px 10px}#liveMappings .arrow{color:#126961;font-weight:700}
+.voice-form-grid{display:grid;grid-template-columns:1.28fr 1fr;gap:16px;align-items:start}
+.voice-subcard{background:#fafcfa;border:1px solid #d7e2dc;border-radius:11px;padding:15px}
+.voice-subcard h3{margin-top:0!important;color:#164f49}
+.coord-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0}
+.coord-grid3 label,.param-grid label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.coord-grid3 input,.coord-grid3 select,.param-grid input,.param-grid select{width:100%}
+.param-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:8px 0}
+.mic-table-wrap{overflow-x:auto;margin:8px 0}
+.mic-coord-table{width:100%;border-collapse:collapse;font-size:13px}
+.mic-coord-table th,.mic-coord-table td{padding:5px 4px;border-bottom:1px solid #dfe7e2;text-align:left;vertical-align:middle}
+.mic-coord-table td:first-child{font-weight:700;width:32px;text-align:center;color:#126961}
+.mic-coord-table select{width:100%;min-width:150px;max-width:220px;padding:5px 6px}
+.mic-coord-table input[type=number]{width:76px;padding:5px 6px;font-variant-numeric:tabular-nums}
+.rel-preview{background:#eef4f1;border-radius:8px;padding:8px 12px;margin:8px 0;font-size:13px}
+.rel-preview ul{margin:4px 0 0;padding-left:18px;font-family:Consolas,monospace;font-size:12.5px}
+.calib-table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}
+.calib-table th,.calib-table td{padding:5px 6px;border-bottom:1px solid #e2eae5;text-align:left}
+.calib-table input{width:84px;padding:4px 6px}
+.btn-file{display:inline-flex;align-items:center;border:1px solid #bccbc6;border-radius:7px;padding:7px 10px;background:#fff;cursor:pointer;font-size:14px}
+@media(max-width:980px){.voice-top-grid,.voice-form-grid{grid-template-columns:1fr}.live-result{grid-template-columns:1fr}}
+.speaker-scores{margin:14px 0}.speaker-scores h3{margin-bottom:4px}.speaker-scores table{width:100%;border-collapse:collapse;margin-top:8px}.speaker-scores td,.speaker-scores th{padding:6px 8px;text-align:left;border-bottom:1px solid #e0e6e1}.speaker-scores td:nth-child(3){font-variant-numeric:tabular-nums}
 .tts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:12px 0}.tts-grid label{display:flex;flex-direction:column;gap:5px;font-size:14px}.tts-range{display:flex;gap:8px;align-items:center}.tts-range input[type=range]{flex:1;padding:0;border:0;background:transparent}.tts-range input[type=number]{width:78px}
 .arm-pill{padding:5px 12px;border-radius:999px;font-weight:700;font-size:13px;background:#e4ebe8;color:#3d5855}.arm-pill.on{background:#d4efe8;color:#0e654f}.arm-pill.warn{background:#fceacc;color:#8a4f08}
 button.warn{background:#d98218;color:white;border-color:#c67310}button.danger{background:#b8393e;color:white;border-color:#a52e33}
+dialog{max-width:min(470px,calc(100% - 28px));padding:22px;border:1px solid #bccbc6;border-radius:12px;color:inherit}dialog::backdrop{background:#102d32a8}dialog .formrow{margin-top:14px}
+#inventoryEditor{width:min(930px,calc(100% - 28px));max-width:none}
+.inventory-scroll{overflow:auto;margin:12px 0}.inventory-edit-table{width:100%;border-collapse:collapse;white-space:nowrap}
+.inventory-edit-table th,.inventory-edit-table td{text-align:left;padding:8px;border-bottom:1px solid #e0e6e1}
 </style>
 <header><h1>工作台控制室</h1><span id="connection">連線中</span></header>
+<section style="margin:14px auto;padding:14px 20px">
+ <div class="formrow"><strong>啟動設定檔</strong>
+ <input id="launchName" placeholder="例如 實驗室四麥" maxlength="48" aria-label="設定檔名稱">
+ <label><input type="checkbox" id="launchVoice" checked> 載入後啟用語音</label>
+ <label><input type="checkbox" id="launchOverwrite"> 覆寫同名</label>
+ <button id="launchSave">儲存目前配置</button><a href="/quick">進入快速對話 →</a></div>
+ <small id="launchMessage" role="status">先套用收音、語音輸出與聲紋參數，再保存本機管理的節點及 Jarvis 對話頁選項。</small>
+</section>
 <div id="feedback" role="status"></div><main>
 <section class="wide">
   <div class="head">
@@ -32,10 +72,12 @@ button.warn{background:#d98218;color:white;border-color:#c67310}button.danger{ba
   </div>
   <div class="formrow" style="margin-top:10px">
     <button id="armProbeBtn" type="button">🔍 測試單節點連線</button>
+    <button id="armPushInventory" type="button" disabled>📤 將主控台庫存發布至 TM5</button>
+    <button id="armPullInventory" type="button" disabled>📥 將 TM5 庫存寫入主控台</button>
     <a id="armRemoteOpen" href="http://127.0.0.1:8769/" target="_blank">另開單節點測試頁</a>
     <button id="armToggleBtn" type="button" class="primary">⚡ 開啟機械手臂串聯</button>
   </div>
-  <small id="armProbeStatus" role="status" style="margin-top:8px">建議流程：① 先啟動遠端手臂節點並按「測試單節點連線」確認 ONLINE → ② 按「開啟機械手臂串聯」即可由 Jarvis 連續對話直接操控手臂並同步 SQLite。</small>
+  <small id="armProbeStatus" role="status" style="margin-top:8px">實機待命後，先測試連線並核對庫存，再開啟串聯。</small>
   <div id="armControlBar" class="formrow" style="margin-top:12px;padding-top:10px;border-top:1px solid #e0e6e1" hidden>
     <strong id="armLiveText" style="font-size:14px;margin-right:6px">手臂狀態：—</strong>
     <button id="cArmStop" type="button" class="warn">⏸ 緊急暫停 (STOP)</button>
@@ -47,44 +89,249 @@ button.warn{background:#d98218;color:white;border-color:#c67310}button.danger{ba
 </section>
 <section class="wide"><div class="head"><h2>3D 手臂模擬與 API 測試</h2><div class="formrow"><button id="armReload">重新載入模擬視窗</button><a id="armOpen" target="_blank">另開 3D 視窗</a></div></div><label><input id="armLegacy" type="checkbox"> 接收舊版 Agent 的搬運命令（下次啟動生效，僅限隔離測試環境）</label><p id="armOffline">從上方「機械手臂串聯」選擇本機 3D 模擬（或從節點管理啟動「3D 手臂模擬」）。</p><iframe id="armFrame" title="3D 手臂模擬與 API 測試" style="display:none;width:100%;height:1080px;border:0;border-radius:10px"></iframe></section>
 <section><div class="head"><h2>節點管理</h2><select id="mode" aria-label="狀態節點啟動模式"><option value="arm_simulation">3D 手臂連動</option><option value="simulation">即時資料模擬（無手臂）</option><option value="normal">一般派送</option></select></div><div id="nodes" class="nodes"></div></section>
-<section><div class="head"><h2>工作台分布</h2><small id="last"></small></div><div class="zones" id="zones"></div><small id="users"></small></section>
+<section><div class="head"><h2>工作台分布</h2><div class="formrow"><small id="last"></small><button type="button" id="inventoryEditorOpen">校正庫存</button></div></div><p><small id="workbenchDatabase"></small></p><div class="zones" id="zones"></div><small id="users"></small></section>
+<dialog id="inventoryEditor" aria-labelledby="inventoryEditorTitle">
+  <div class="head"><h2 id="inventoryEditorTitle">校正工作台庫存</h2><button type="button" id="inventoryEditorClose">關閉</button></div>
+  <p>依實物修正目前位置及預設歸位格。等手臂待命並關閉串聯後再儲存。</p>
+  <small id="inventoryEditorDatabase"></small>
+  <small id="inventoryEditorRemote"></small>
+  <div class="inventory-scroll">
+    <table class="inventory-edit-table">
+      <thead><tr><th scope="col">物品</th><th scope="col">主控台現址</th><th scope="col">主控台歸位格</th><th scope="col">TM5 現址</th><th scope="col">TM5 歸位格</th></tr></thead>
+      <tbody id="inventoryEditorRows"></tbody>
+    </table>
+  </div>
+  <div class="formrow">
+    <button type="button" id="inventoryEditorRead">重新讀取</button>
+    <button type="button" id="inventoryEditorSave" disabled>只儲存主控台</button>
+    <button type="button" id="inventoryEditorSync" class="primary" disabled>儲存並同步 TM5</button>
+  </div>
+  <p id="inventoryEditorStatus" role="status"></p>
+</dialog>
 <section class="wide">
-<h2>聲紋辨識</h2>
+<div class="head">
+  <h2>聲紋辨識與四麥聲源定位（組員 voice-detect 整合）</h2>
+  <div class="formrow">
+    <button type="button" id="toggleVoiceNode" class="primary">▶ 啟動正式聲紋與方向節點</button>
+    <button type="button" id="launchVoiceTestUi">開啟 open_test_ui（註冊／補樣本／改 ID）</button>
+    <a id="voiceTestUiLink" target="_blank" rel="noopener" hidden>開啟原版工具</a>
+    <button type="button" id="stopVoiceTestUi" hidden>停止原版工具</button>
+  </div>
+</div>
+<small id="voiceTestDatabase" hidden style="margin-bottom:8px"></small>
 <div class="formrow">
   <label>Jarvis 身分來源 <select id="identityMode">
-    <option value="manual">手動選人</option><option value="voice_detect">即時聲紋辨識</option>
+    <option value="manual">手動選人</option><option value="voice_detect">實測（正式聲紋與交付方向）</option>
     <option value="mock">模擬聲紋</option><option value="auto">聲紋 Topic（相容）</option>
   </select></label>
   <button id="applyIdentitySource" class="primary">套用身分來源</button>
   <small id="identityModeStatus" role="status"></small>
 </div>
-<form id="liveSpeakerForm">
-  <h3>即時辨識設定</h3>
-  <div class="formrow live-fields">
-    <label>WASAPI 麥克風 <select id="liveDevice"><option value="">請選擇裝置</option></select></label>
-    <button type="button" id="scanVoiceDevices">掃描輸入裝置</button>
-    <label>相似度門檻 <input id="liveThreshold" type="number" min="-1" max="1" step="any" required></label>
-    <label>最低分差 <input id="liveMargin" type="number" min="0" max="2" step="any" required></label>
-    <label>音窗（秒） <input id="liveWindow" type="number" min="1" max="10" step="any" required></label>
-    <label>更新間隔（秒） <input id="liveInterval" type="number" min="0.1" max="3" step="any" required></label>
-    <label>取樣率（Hz） <input id="liveRate" type="number" min="16000" max="192000" step="1" required></label>
+<div class="voice-top-grid">
+  <div id="liveResult" class="live-result" aria-live="polite">
+    <div class="live-cell"><span>正式聲紋節點</span><strong id="liveNodeState">—</strong><small id="liveAge"></small></div>
+    <div class="live-cell"><span>目前辨識講者（Profile）</span><strong id="liveProfile">—</strong><small id="liveRecognition"></small></div>
+    <div class="live-cell"><span>對應工作台使用者（User）</span><strong id="liveUser">—</strong><small id="liveUserHint"></small></div>
+    <div class="live-cell"><span>聲源方向 → 交付區</span><strong id="liveDirection">—</strong><small id="liveDirectionHint">A → 左交付區（Place_L）· B → 右交付區（Place_R）</small></div>
   </div>
-  <h3>聲紋 profile 對應工作台使用者</h3>
-  <p id="liveProfileStatus"></p>
-  <div id="liveMappings" class="formrow"></div>
-  <div class="formrow"><button type="submit" id="saveVoiceSettings">儲存並套用設定</button><button type="button" id="reloadVoiceSettings">重新讀取設定</button></div>
-  <small>套用參數時會重啟運行中的聲紋節點。即時聲紋使用獨佔收音，請為 Jarvis 選另一個輸入裝置。</small>
+  <div class="compass-card">
+    <small style="font-weight:600;color:#21675e">即時工作區與聲源方位盤（A → 左交付區 · B → 右交付區）</small>
+    <canvas id="voiceCompass" aria-label="聲源方向方位盤"></canvas>
+    <div id="compassHeadline" class="compass-headline" aria-live="polite">等待量測</div>
+    <small id="compassDetail">啟動正式節點後即時顯示聲源方位與工作區（約每 0.5 秒更新）</small>
+    <small id="compassMicLevels" style="font-family:Consolas,monospace;font-size:12px"></small>
+  </div>
+</div>
+<div class="profile-map-card">
+  <h3>聲紋 Profile 名稱對應工作台使用者（Profile → User）</h3>
+  <small id="liveProfileStatus"></small>
+  <div id="liveMappings"></div>
+  <div class="formrow">
+    <button type="button" id="saveProfileMap" class="primary">💾 儲存 Profile 對應（立即生效，不重啟節點）</button>
+    <button type="button" id="reloadProfileList">重新載入 Profile 名單</button>
+    <small id="profileMapStatus" role="status"></small>
+  </div>
+</div>
+<form id="liveSpeakerForm">
+  <div class="voice-form-grid">
+    <div class="voice-subcard">
+      <h3>麥克風與座標（四支／三支陣列設定）</h3>
+      <small>依照 A～D 的實際擺放順序選裝置。重插 Hub 後請重新確認或使用拔插配對。</small>
+      <p id="savedMicInputs"></p>
+      <p id="activeMicInputs">等待正式節點回報收音裝置。</p>
+      <div class="formrow" style="margin:10px 0">
+        <button type="button" id="scanVoiceDevices">🔍 重新讀取裝置</button>
+        <button type="button" id="pairLiveMics">🔌 配對麥克風</button>
+        <button type="button" id="loadMi305Preset">📐 載入目前四支 MI-305</button>
+        <button type="button" id="importMicPairing">帶入組員工具配對與座標</button>
+        <label class="btn-file">匯入座標 JSON<input id="importGeometryJson" type="file" accept=".json,application/json" hidden></label>
+        <button type="button" id="exportGeometryJson">匯出座標 JSON</button>
+      </div>
+      <div class="coord-grid3">
+        <label>麥克風數量
+          <select id="liveMicCount"><option value="4">4</option><option value="3">3</option></select>
+        </label>
+        <label>取樣率（Hz）
+          <input id="liveRate" type="number" min="16000" max="192000" step="1" required>
+        </label>
+        <label>錄音模式
+          <select id="liveCaptureMode">
+            <option value="exclusive">獨佔</option>
+            <option value="shared">共享</option>
+            <option value="shared_raw">共享 RAW</option>
+          </select>
+        </label>
+      </div>
+      <div class="param-grid" style="grid-template-columns:1fr">
+        <label>座標格式
+          <select id="liveCoordMode">
+            <option value="array_m">工作台／陣列座標（m）</option>
+            <option value="robot_base_mm">手臂 RobotBase（mm）</option>
+          </select>
+        </label>
+      </div>
+      <small id="liveCoordNote">X 朝右、Y 朝前、Z 朝上。原點、收音孔和喇叭都從同一個量測基準填寫。</small>
+      <div class="coord-grid3">
+        <label><span id="originLabelX">原點 X（m）</span><input id="liveOriginX" type="number" step="any"></label>
+        <label><span id="originLabelY">原點 Y（m）</span><input id="liveOriginY" type="number" step="any"></label>
+        <label><span id="originLabelZ">原點 Z（m）</span><input id="liveOriginZ" type="number" step="any"></label>
+      </div>
+      <small>原點三欄可全留空。已從所選原點開始量測時，填 0、0、0。</small>
+      <div class="mic-table-wrap">
+        <table class="mic-coord-table">
+          <thead>
+            <tr>
+              <th scope="col">孔位</th>
+              <th scope="col">WASAPI 輸入</th>
+              <th scope="col" id="axisHeaderX">X（m）</th>
+              <th scope="col" id="axisHeaderY">Y（m）</th>
+              <th scope="col" id="axisHeaderZ">Z（m）</th>
+              <th scope="col">校準聲程（m）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr id="micRowA"><td>A</td><td><select id="liveDevice"><option value="">請選擇裝置</option></select></td><td><input id="micXA" type="number" step="any" aria-label="A X 座標"></td><td><input id="micYA" type="number" step="any" aria-label="A Y 座標"></td><td><input id="micZA" type="number" step="any" aria-label="A Z 座標"></td><td><input id="micDistA" type="number" step="0.001" min="0" aria-label="A 校準聲程"></td></tr>
+            <tr id="micRowB"><td>B</td><td><select id="liveDeviceB"><option value="">請選擇裝置</option></select></td><td><input id="micXB" type="number" step="any" aria-label="B X 座標"></td><td><input id="micYB" type="number" step="any" aria-label="B Y 座標"></td><td><input id="micZB" type="number" step="any" aria-label="B Z 座標"></td><td><input id="micDistB" type="number" step="0.001" min="0" aria-label="B 校準聲程"></td></tr>
+            <tr id="micRowC"><td>C</td><td><select id="liveDeviceC"><option value="">請選擇裝置</option></select></td><td><input id="micXC" type="number" step="any" aria-label="C X 座標"></td><td><input id="micYC" type="number" step="any" aria-label="C Y 座標"></td><td><input id="micZC" type="number" step="any" aria-label="C Z 座標"></td><td><input id="micDistC" type="number" step="0.001" min="0" aria-label="C 校準聲程"></td></tr>
+            <tr id="micRowD"><td>D</td><td><select id="liveDeviceD"><option value="">請選擇裝置</option></select></td><td><input id="micXD" type="number" step="any" aria-label="D X 座標"></td><td><input id="micYD" type="number" step="any" aria-label="D Y 座標"></td><td><input id="micZD" type="number" step="any" aria-label="D Z 座標"></td><td><input id="micDistD" type="number" step="0.001" min="0" aria-label="D 校準聲程"></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="liveRelativePreview" class="rel-preview" hidden>
+        <div>相對於指定原點的位置（m，X 向右、Y 向前、Z 向上）</div>
+        <ul id="liveRelativeList"></ul>
+      </div>
+      <small>填入喇叭座標即可算出各孔的校準聲程（用於時間差 TDOA）。也可將喇叭座標留空，直接填各孔聲程。</small>
+      <div class="coord-grid3">
+        <label><span id="sourceLabelX">校準喇叭 X（m）</span><input id="liveSourceX" type="number" step="any"></label>
+        <label><span id="sourceLabelY">校準喇叭 Y（m）</span><input id="liveSourceY" type="number" step="any"></label>
+        <label><span id="sourceLabelZ">校準喇叭 Z（m）</span><input id="liveSourceZ" type="number" step="any"></label>
+      </div>
+      <div class="formrow" style="margin-top:8px">
+        <label><input id="liveGeoMeasured" type="checkbox"> 座標已量測</label>
+        <label style="font-size:13px">封包跳變補償點數 <input id="liveClockJump" type="number" min="0" max="65536" step="1" value="256" style="width:82px"></label>
+        <label style="font-size:13px">外推上限（秒） <input id="liveExtrap" type="number" min="0" max="3600" step="any" value="30" style="width:76px"></label>
+      </div>
+    </div>
+
+    <div class="voice-subcard">
+      <h3>即時定位方式、音量校準與聲紋參數</h3>
+      <div class="formrow" style="margin:8px 0">
+        <label><input id="liveEnableSpeaker" type="checkbox" checked> 啟用聲紋辨識</label>
+        <label><input id="liveLocalization" type="checkbox"> 啟用交付方向辨識（A→左 · B→右）</label>
+      </div>
+      <div class="param-grid" style="grid-template-columns:1fr">
+        <label>即時定位方式
+          <select id="liveLocMethod">
+            <option value="speech_level">人聲音量（扣除背景能量，推薦）</option>
+            <option value="level">所有聲音（音量粗估）</option>
+            <option value="tdoa">時間差（TDOA，啟動需固定寬頻聲校準）</option>
+          </select>
+        </label>
+      </div>
+      <small id="liveLocMethodHint">先安靜一兩秒，再開口說話。程式從人聲片段扣除估計的背景音量。</small>
+
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid #e1eae4">
+        <div class="row" style="border:0;padding:0 0 6px">
+          <strong style="font-size:14px">同點基準與定位增益（音量定位軟體補正）</strong>
+          <button type="button" id="resetMicCalibration" style="padding:4px 8px;font-size:12.5px">還原校正檔基準</button>
+        </div>
+        <table class="calib-table">
+          <thead><tr><th>孔位</th><th>同點基準（dBFS）</th><th>增益微調（dB）</th><th>預計修正</th></tr></thead>
+          <tbody id="micCalibrationRows"></tbody>
+        </table>
+        <small id="micCalibrationStatus" role="status"></small>
+      </div>
+
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid #e1eae4">
+        <strong style="font-size:14px;display:block;margin-bottom:6px">聲紋辨識與斷句參數</strong>
+        <div class="param-grid">
+          <label>相似度門檻 <input id="liveThreshold" type="number" min="-1" max="1" step="any" required></label>
+          <label>最低分差 <input id="liveMargin" type="number" min="0" max="2" step="any" required></label>
+          <label>聲紋收音軌順序
+            <select id="liveSpeakerOrder">
+              <option value="B,A">B 優先 → A 備援（組員預設）</option>
+              <option value="A,B">A 優先 → B 備援</option>
+              <option value="A">僅麥克風 A</option>
+              <option value="B">僅麥克風 B</option>
+              <option value="auto">自動挑選最清晰音軌</option>
+            </select>
+          </label>
+          <label>VAD 嚴格度
+            <select id="liveVadMode">
+              <option value="0">0（最寬鬆）</option>
+              <option value="1">1（組員預設，適合弱語音）</option>
+              <option value="2">2（中等抗背景聲）</option>
+              <option value="3">3（最嚴格）</option>
+            </select>
+          </label>
+          <label>最低有效人聲（秒） <input id="liveMinSpeech" type="number" min="0.3" max="3" step="0.05" value="0.45" required></label>
+          <label>斷句靜音間隔（秒） <input id="liveSpeechGap" type="number" min="0.2" max="5" step="0.05" value="0.8" required></label>
+          <label>音窗（秒） <input id="liveWindow" type="number" min="1" max="10" step="any" required></label>
+          <label>更新間隔（秒） <input id="liveInterval" type="number" min="0.1" max="3" step="any" required></label>
+          <label>TDOA 啟動校準（秒） <input id="liveCalibSec" type="number" min="5" max="30" step="1" value="15"></label>
+          <label>時鐘有效上限（0=不限） <input id="liveMaxClockAge" type="number" min="0" max="3600" step="1" value="0"></label>
+        </div>
+        <label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;margin-top:6px">目前陣列設定檔路徑（儲存座標時自動寫入 data/project_a_array.json）
+          <input id="liveArrayConfig" type="text" style="width:100%">
+        </label>
+      </div>
+    </div>
+  </div>
+  <div class="formrow" style="margin-top:12px">
+    <button type="submit" id="saveVoiceSettings" class="primary">💾 儲存全部設定並套用（重啟執行中聲紋節點）</button>
+    <button type="button" id="reloadVoiceSettings">重新讀取設定</button>
+    <small>組員節點回報區位 A 對應左交付區（Place_L），B 對應右交付區（Place_R）。Jarvis 語音助理請選另一個麥克風避免獨佔衝突。</small>
+  </div>
   <p id="liveFeedback" role="status"></p>
+  <p id="liveSaveResult" role="status"></p>
 </form>
-<details><summary>模擬聲紋設定</summary>
-  <div class="formrow"><label>模擬使用者 <input id="speakerActor" maxlength="64" placeholder="U_A"></label><label>位置標籤 <input id="speakerLocation" maxlength="128" placeholder="front"></label><label>方位角 <input id="speakerAngle" type="number" min="-180" max="180" step="any" value="0"></label><button id="speakerApply">套用模擬設定</button></div>
+<dialog id="livePairDialog" aria-labelledby="livePairTitle">
+  <h3 id="livePairTitle">配對麥克風</h3>
+  <p id="livePairInstruction"></p>
+  <ol id="livePairResults"></ol>
+  <small id="livePairError" role="status"></small>
+  <div class="formrow">
+    <button type="button" id="livePairCancel">取消</button>
+    <button type="button" id="livePairNext" class="primary">開始配對</button>
+  </div>
+</dialog>
+<details><summary>模擬聲紋設定（無實體陣列時測試用 · A → 左交付區 / B → 右交付區）</summary>
+  <div class="formrow" style="margin-top:8px">
+    <label>模擬使用者 <input id="speakerActor" maxlength="64" placeholder="U_A"></label>
+    <label>方向區位 <input id="speakerLocation" maxlength="128" placeholder="A 或 B"></label>
+    <label>方位角 <input id="speakerAngle" type="number" min="-180" max="180" step="any" value="0"></label>
+    <button type="button" id="mockSetLeft">設為 A（左交付區）</button>
+    <button type="button" id="mockSetRight">設為 B（右交付區）</button>
+    <button id="speakerApply" type="button" class="primary">套用模擬設定</button>
+  </div>
 </details>
 <div class="speaker-scores">
   <h3>即時辨識分數</h3>
   <p id="liveScoreStatus" role="status">等待聲紋觀測</p>
   <small id="liveScoreMetrics"></small>
   <table id="liveScoreTable" hidden>
-    <thead><tr><th scope="col">聲紋 Profile</th><th scope="col">相似度</th><th scope="col">相似度門檻</th></tr></thead>
+    <thead><tr><th scope="col">聲紋 Profile</th><th scope="col">對應使用者</th><th scope="col">相似度</th><th scope="col">相似度門檻</th></tr></thead>
     <tbody id="liveScoreRows"></tbody>
   </table>
 </div>
@@ -143,13 +390,13 @@ button.warn{background:#d98218;color:white;border-color:#c67310}button.danger{ba
 <small id="cTtsStatus" role="status" style="margin-top:8px">讀取語音輸出設定中…</small>
 </section>
 <section class="wide"><div class="head"><h2>Jarvis 語音對話與工具監控</h2><div class="formrow"><button id="jarvisReload">重新載入對話頁</button><a id="jarvisOpen" target="_blank">另開監控頁</a></div></div><p id="jarvisOffline">從節點管理啟動 Jarvis；與舊版 Agent 自動互斥切換。</p><iframe id="jarvisFrame" title="Jarvis 對話與 API 監控" style="display:none;width:100%;height:920px;border:0;border-radius:10px"></iframe></section><section><h2>舊版麥克風單次測試</h2><div class="formrow"><label>使用者 <input id="micActor" value="U_A"></label><button class="primary" id="record" disabled>錄音 5 秒</button></div><p id="micStatus" role="status"></p><pre id="transcript" aria-live="polite">等待辨識文字</pre></section>
-<section><h2>模擬語音</h2><div class="formrow"><label>使用者 <input id="actor" value="U_A"></label><label>方位 <select id="zone"><option>UNKNOWN</option><option>LEFT</option><option>RIGHT</option><option>FRONT</option><option>BACK</option></select></label></div>
+<section><h2>模擬語音</h2><div class="formrow"><label>使用者 <input id="actor" value="U_A"></label><label>方位 <select id="zone"><option value="UNKNOWN">UNKNOWN（未指定）</option><option value="A">A → 左交付區（Place_L）</option><option value="B">B → 右交付區（Place_R）</option></select></label></div>
 <textarea id="message" rows="2" aria-label="發話文字">我的橡皮擦在哪裡</textarea><div class="formrow"><button class="primary" id="send">送出發話</button><select id="example" aria-label="載入範例"><option value="">選擇測試語句</option><option>查看整個資料庫的狀態</option><option>我想要把橡皮擦拿去桌面</option><option>清理桌面</option></select></div><small id="sent"></small><pre id="result">等待回覆</pre></section>
 <section><div class="head"><h2>節點日誌</h2><select id="lognode" aria-label="選擇日誌"></select></div><pre id="log">等待紀錄</pre><a id="download" download>下載完整日誌</a></section></main>
 <script>
 const $=id=>document.getElementById(id);
 const names={state:"資料庫狀態",chat:"Jarvis 對話 Agent（新版／含搬運）",agent:"語言模型 Agent（舊版／含搬運）",monitor:"桌面監看",mock_speech:"模擬語音",microphone:"麥克風（Qwen3-ASR）",speaker:"語音輸出（Windows／Kokoro）"};
-names.voice_detect="真實聲紋辨識（組員節點）";
+names.voice_detect="正式聲紋與方向辨識（組員節點）";
 names.mock_speaker="模擬聲紋與方向";
 names.arm_sim="3D 手臂模擬";
 names.arm_lan="跨機手臂橋接（lan_client）";
@@ -159,6 +406,23 @@ async function api(path,data){
  const res=await fetch(path,data?{method:"POST",headers:{"Content-Type":"application/json","X-Workbench":"1"},body:JSON.stringify(data)}:{cache:"no-store"});
  const out=await res.json();if(!res.ok)throw Error(out.error);return out;
 }
+$("launchSave").onclick=async()=>{
+ const button=$("launchSave");button.disabled=true;
+ try{
+  const doc=$("jarvisFrame").contentDocument;
+  const field=id=>doc?.getElementById(id);
+  const name=$("launchName").value.trim();
+  if(!name)throw Error("請輸入設定檔名稱");
+  if($("jarvisFrame").hasAttribute("src")&&!field("wakeName"))throw Error("Jarvis 頁面尚未就緒");
+  const voice=field("wakeName")?{user_id:field("actor").value,wake_name:field("wakeName").value.trim(),wake_threshold:Number(field("wakeThreshold").value),
+   microphone:field("voiceMic").value,always_listen:field("alwaysListen").checked,think:field("think").checked,
+   start_voice:$("launchVoice").checked}:{};
+  const result=await api("/api/profiles/save",{name,voice,overwrite:$("launchOverwrite").checked});
+  $("launchMessage").textContent="已存至 "+result.path+" · "+Object.keys(result.nodes).join(" / ");
+  $("launchOverwrite").checked=false;
+  localStorage.setItem("quick-profile",name);
+ }catch(e){$("launchMessage").textContent=e.message}finally{button.disabled=false}
+};
 const groups={
   "正式節點":["state","chat","arm_lan","voice_detect","agent","microphone","speaker"],
   "模擬節點":["arm_sim","mock_speaker","mock_speech"],
@@ -174,6 +438,143 @@ for(const [category,keys] of Object.entries(groups)){
  button.onclick=async()=>{button.disabled=true;try{await api("/api/control",{node:key,action:button.dataset.action,mode:$("mode").value,accept_legacy:$("armLegacy").checked});$("feedback").textContent="";}catch(e){$("feedback").textContent=e.message}finally{await refresh()}};
  $("lognode").add(new Option(title,key));
  }
+}
+function liveCell(id,text,tone,hint,hintId){
+ const value=$(id);value.textContent=text;
+ value.parentElement.className="live-cell"+(tone?" "+tone:"");
+ if(hintId)$(hintId).textContent=hint||"";
+}
+function signedDeg(angle){
+ const n=Number(Number(angle).toFixed(1));
+ return (n>0?"+":"")+n+"°";
+}
+function drawVoiceCompass(azimuth,activeArea){
+ const canvas=$("voiceCompass");
+ if(!canvas)return;
+ const rect=canvas.getBoundingClientRect();
+ const width=rect.width||280,height=rect.height||175;
+ const ratio=window.devicePixelRatio||1;
+ canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+ const ctx=canvas.getContext("2d");
+ ctx.setTransform(ratio,0,0,ratio,0,0);
+ ctx.clearRect(0,0,width,height);
+ const cx=width/2,cy=height/2,r=Math.max(22,Math.min(height/2-26,width/2-68));
+ if(activeArea==="A"){
+  ctx.fillStyle="rgba(31,95,168,0.15)";
+  ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,-Math.PI/2,Math.PI/2,false);ctx.closePath();ctx.fill();
+ }else if(activeArea==="B"){
+  ctx.fillStyle="rgba(168,82,31,0.15)";
+  ctx.beginPath();ctx.moveTo(cx,cy);ctx.arc(cx,cy,r,Math.PI/2,Math.PI*1.5,false);ctx.closePath();ctx.fill();
+ }
+ ctx.strokeStyle="#adc4bc";ctx.lineWidth=1.5;
+ ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.stroke();
+ ctx.setLineDash([3,4]);
+ ctx.beginPath();ctx.moveTo(cx-r,cy);ctx.lineTo(cx+r,cy);ctx.moveTo(cx,cy-r);ctx.lineTo(cx,cy+r);ctx.stroke();
+ ctx.setLineDash([]);
+ ctx.textAlign="center";ctx.textBaseline="middle";
+ ctx.font="12px Inter, Microsoft JhengHei, sans-serif";
+ ctx.fillStyle="#45615c";
+ ctx.fillText("前 0°",cx,cy-r-13);
+ ctx.fillText("後 180°",cx,cy+r+14);
+ ctx.fillStyle=activeArea==="B"?"#a8521f":"#45615c";
+ ctx.font=(activeArea==="B"?"700 ":"")+"12px Inter, Microsoft JhengHei, sans-serif";
+ ctx.fillText("左 +90° (B→右)",cx-r-38,cy);
+ ctx.fillStyle=activeArea==="A"?"#1f5fa8":"#45615c";
+ ctx.font=(activeArea==="A"?"700 ":"")+"12px Inter, Microsoft JhengHei, sans-serif";
+ ctx.fillText("右 −90° (A→左)",cx+r+38,cy);
+ ctx.fillStyle="#125c48";
+ ctx.beginPath();ctx.arc(cx,cy,3.2,0,Math.PI*2);ctx.fill();
+ if(!Number.isFinite(azimuth))return;
+ ctx.save();
+ ctx.translate(cx,cy);
+ ctx.rotate(-azimuth*Math.PI/180);
+ const color=activeArea==="A"?"#1f5fa8":activeArea==="B"?"#a8521f":"#125c48";
+ ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=3.5;ctx.lineCap="round";
+ ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(0,-r+7);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(0,-r);ctx.lineTo(-6.5,-r+14);ctx.lineTo(6.5,-r+14);ctx.closePath();ctx.fill();
+ ctx.restore();
+}
+function drawLiveResult(s,users){
+ const node=s.nodes.voice_detect||{},mockNode=s.nodes.mock_speaker||{};
+ const observation=s.speaker.observation||{};
+ const liveFeat=s.speaker.live_features||null;
+ const workerStatus=s.speaker.worker_status||null;
+ const activeMics=s.speaker.active_microphones||[];
+ $("activeMicInputs").textContent=activeMics.length
+  ?"目前收音："+activeMics.map(mic=>`${mic.channel} · #${mic.index} ${mic.name}`).join(" ／ ")
+  :workerStatus?.phase==="error"?"收音失敗："+workerStatus.message
+  :node.managed?"目前收音：等待正式節點確認，或未啟用收音。"
+  :node.online?"目前收音：正式節點由外部啟動，主控台無法確認。":"目前收音：正式節點未啟動。";
+ const toggleBtn=$("toggleVoiceNode");
+ if(toggleBtn){
+  toggleBtn.textContent=node.managed?"⏹ 停止正式聲紋節點":node.online?"正式節點外部執行中":"▶ 啟動正式聲紋與方向節點";
+  toggleBtn.className=node.managed?"danger":"primary";
+  toggleBtn.dataset.action=node.managed?"stop":"start";
+  toggleBtn.disabled=(node.online&&!node.managed)||toggleVoiceBusy;
+ }
+ const real=observation.source==="voice_detect";
+ const mockActive=!real&&observation.source==="mock"&&observation.status!=="unavailable";
+ const age=(real||mockActive)&&Number.isFinite(observation.timestamp)?Math.max(0,Date.now()/1000-observation.timestamp):null;
+ const recMic=liveFeat?.recognition?.microphone||observation.microphone;
+ const recRms=liveFeat?.recognition?.input_rms_dbfs??observation.input_rms_dbfs;
+ const micNote=recMic?` · 聲紋軌 ${recMic}${Number.isFinite(recRms)?" ("+recRms.toFixed(1)+" dBFS)":""}`:"";
+ const phaseNote=workerStatus?.phase==="calibrating"?" · 時間差校準中":workerStatus?.localization_error?` · 定位錯誤：${workerStatus.localization_error}`:"";
+ liveCell("liveNodeState",
+  node.online?"正式節點運行中":mockActive?"模擬聲紋運行中":"未啟動",
+  node.online?"ok":mockActive?"warn":"bad",
+  node.online?(node.managed?"主控台管理":"外部啟動")+" · Jarvis "+(s.speaker.source==="voice_detect"?"已採用實測":"目前未設為實測")+micNote+phaseNote:
+  mockActive?"目前顯示模擬聲紋 Topic":"按右上角「▶ 啟動正式聲紋與方向節點」開始即時辨識",
+  "liveAge");
+ if(!real&&!mockActive){
+  liveCell("liveProfile","—","",workerStatus?.message||"尚無有效聲紋觀測（未啟動或超過 3 秒）","liveRecognition");
+  liveCell("liveUser","—","","可在下方預先設定 Profile → 使用者","liveUserHint");
+  liveCell("liveDirection","—","","A → 左交付區（Place_L）· B → 右交付區（Place_R）","liveDirectionHint");
+  drawVoiceCompass(null,"");
+  $("compassHeadline").className="compass-headline";
+  $("compassHeadline").textContent=workerStatus?.phase==="calibrating"?"時間差校準中…":"等待量測";
+  $("compassDetail").textContent=workerStatus?.message||"啟動正式節點後即時顯示聲源方位與工作區";
+  $("compassMicLevels").textContent="";
+  return;
+ }
+ const recognitionNames={recognized:"本次辨識成功",unknown:"本次未達門檻",pending:"正在累積有效語音",insufficient_speech:"等待發話",held:"發話結束，保留上一位",unusable_audio:"音訊無法計分",disabled:"聲紋辨識已停用",error:"聲紋辨識錯誤"};
+ const profile=observation.user_id||"";
+ const detSec=liveFeat?.recognition?.detected_speech_seconds??observation.detected_speech_seconds;
+ const reqSec=liveFeat?.recognition?.required_speech_seconds??observation.required_speech_seconds;
+ const speechSpan=Number.isFinite(detSec)&&detSec>0?` · 人聲 ${detSec.toFixed(2)}${Number.isFinite(reqSec)?"/"+reqSec.toFixed(2):""}s`:"";
+ const score=Number.isFinite(observation.score)?" · 分數 "+observation.score.toFixed(3)+(Number.isFinite(observation.threshold)?" / 門檻 "+observation.threshold.toFixed(3):""):"";
+ liveCell("liveProfile",profile||"未確認",profile?(observation.status==="recognized"?"ok":"warn"):"warn",
+  (mockActive?"模擬輸入":recognitionNames[observation.status]||observation.status||"")+score+speechSpan+(age!==null?" · "+age.toFixed(1)+"s 前":""),"liveRecognition");
+ const mapped=profile?(mockActive?profile:(liveConfig?.profile_map?.[profile]||(users.some(u=>u.user_id===profile)?profile:""))):"";
+ const user=users.find(item=>item.user_id===mapped);
+ liveCell("liveUser",user?user.name+" · "+user.user_id:profile?"未對應":"—",user?"ok":profile?"bad":"",
+  user?"Jarvis 以此帳號執行":profile?"請在下方「Profile 對應工作台使用者」選擇 User":"","liveUserHint");
+ const area=(observation.location||liveFeat?.direction?.work_area||"").toUpperCase();
+ const target=observation.delivery_location||liveFeat?.direction?.delivery_location||(area==="A"?"Place_L":area==="B"?"Place_R":"");
+ const side=target==="Place_L"?"left":target==="Place_R"?"right":"";
+ const dirStatus=liveFeat?.direction?.status||observation.direction_status||"";
+ const directionNames={ok:"方向穩定鎖定",ambiguous:"方向不明確",no_signal:"等待清楚聲源",disabled:"方向辨識未啟用",error:"方向辨識錯誤"};
+ const dirLabel=side?`${area||"—"} → ${side==="left"?"左交付區（Place_L）":"右交付區（Place_R）"}`:"未確認";
+ liveCell("liveDirection",dirLabel,side?"ok "+side:"warn",
+  (directionNames[dirStatus]||(liveConfig&&!liveConfig.enable_localization&&!mockActive?"方向辨識未啟用":""))+(side?"":" · 泛稱交付區時 Jarvis 會詢問左右"),"liveDirectionHint");
+
+ const rawAzimuth=Number.isFinite(liveFeat?.direction?.azimuth_deg)?liveFeat.direction.azimuth_deg:(Number.isFinite(observation.azimuth_deg)?observation.azimuth_deg:null);
+ const compassArea=side==="left"?"A":side==="right"?"B":"";
+ drawVoiceCompass(rawAzimuth,compassArea);
+ const headline=$("compassHeadline");
+ headline.className="compass-headline"+(side?" "+side:"");
+ headline.textContent=side?dirLabel:(workerStatus?.phase==="calibrating"?"時間差校準中":Number.isFinite(rawAzimuth)?"穩定確認中（"+signedDeg(rawAzimuth)+"）":(directionNames[dirStatus]||"等待聲源方向"));
+ const zoneNames={front:"前方",left:"陣列左側",rear:"後方",right:"陣列右側"};
+ const methodNames={speech_level:"人聲音量",level:"所有聲音音量",tdoa:"時間差 TDOA"};
+ const methodLabel=mockActive?"模擬方位":methodNames[liveConfig?.localization_method]||"即時定位";
+ const zonePrefix=liveFeat?.direction?.zone&&zoneNames[liveFeat.direction.zone]?zoneNames[liveFeat.direction.zone]+" · ":"";
+ const detailParts=[Number.isFinite(rawAzimuth)?`${methodLabel} · ${zonePrefix}${signedDeg(rawAzimuth)}`:methodLabel];
+ if(Number.isFinite(liveFeat?.direction?.detected_speech_seconds)&&liveFeat.direction.detected_speech_seconds>0){
+  detailParts.push(`定位有效人聲 ${liveFeat.direction.detected_speech_seconds.toFixed(2)} 秒`);
+ }
+ if(liveFeat?.direction?.reason)detailParts.push(liveFeat.direction.reason);
+ $("compassDetail").textContent=detailParts.join(" · ");
+ const lv=liveFeat?.direction?.level_dbfs;
+ $("compassMicLevels").textContent=Array.isArray(lv)&&lv.length?lv.map((v,i)=>"ABCD"[i]+" "+Number(v).toFixed(1)).join(" · ")+" dBFS":"";
 }
 function drawSpeakerScores(observation,last){
  const live=observation.source==="voice_detect"&&Object.keys(observation.scores||{}).length>0;
@@ -206,7 +607,7 @@ function drawSpeakerScores(observation,last){
  const rows=profiles.map(profile=>{
   const score=scores[profile];
   const row=el("tr","");
-  row.append(el("td",profile),el("td",fmt(score)),el("td",
+  row.append(el("td",profile),el("td",liveConfig?.profile_map?.[profile]||"未對應"),el("td",fmt(score)),el("td",
    Number.isFinite(score)&&Number.isFinite(result?.threshold)?(score>=result.threshold?"已達":"低於"):"—"));
   return row;
  });
@@ -231,15 +632,20 @@ function draw(s){
   toggleBtn.textContent="⚡ 開啟機械手臂串聯";
   toggleBtn.className="primary";
  }else{
-  const bLabel=ab.backend==="lan"?"跨機區網":"本機 3D 模擬";
+  const bLabel=ab.backend==="lan"?(armInfo.simulated===false?"TM5 實機":armInfo.simulated===true?"跨機模擬":"跨機區網"):"本機 3D 模擬";
   badge.className="arm-pill "+(armInfo.online?"on":"warn");
   badge.textContent=`● 已開啟（${bLabel}）· ${armInfo.online?(armInfo.state||"IDLE"):"等待手臂心跳"}`;
   toggleBtn.textContent="⏹ 關閉機械手臂串聯";
   toggleBtn.className="danger";
  }
  $("armBackend").disabled=ab.enabled;
- $("armRemoteUrl").disabled=ab.enabled||$("armBackend").value!=="lan";
- $("armToken").disabled=ab.enabled||$("armBackend").value!=="lan";
+ const lanSelected=$("armBackend").value==="lan";
+ $("armRemoteUrl").disabled=ab.enabled||!lanSelected;
+ $("armToken").disabled=ab.enabled||!lanSelected;
+ $("armToken").placeholder=ab.has_token?"已載入 Token，可留空":"輸入遠端節點的 Token";
+ $("armPushInventory").disabled=ab.enabled||!lanSelected||armRequestPending;
+ $("armPullInventory").disabled=ab.enabled||!lanSelected||armRequestPending;
+ $("armProbeBtn").disabled=!lanSelected||armRequestPending;
  $("armControlBar").hidden=!ab.enabled;
  if(ab.enabled){
   $("armLiveText").textContent=armInfo.online?`手臂即時狀態：${armInfo.state||"IDLE"} / ${armInfo.phase||"IDLE"} · 持物：${armInfo.held_object||"無"}${armInfo.error?" · 錯誤："+armInfo.error.code:""}`:"手臂即時狀態：等待遠端或模擬節點心跳…";
@@ -249,32 +655,35 @@ function draw(s){
   $("cArmHome").disabled=!armInfo.online||armInfo.state!=="IDLE"||!!armInfo.held_object;
   $("cArmResetFault").disabled=!armInfo.online||armInfo.state!=="FAULT";
  }
- const armOnline=s.nodes.arm_sim.online,armUrl="http://"+location.hostname+":"+s.arm_port+"/";
+ const armOnline=s.nodes.arm_sim.online,armUrl="/ui/arm/";
  $("armOpen").href=armUrl;$("armFrame").style.display=armOnline?"block":"none";$("armOffline").style.display=armOnline?"none":"block";
  $("armLegacy").disabled=s.nodes.arm_sim.managed||armOnline;
  if(s.nodes.arm_sim.managed)$("armLegacy").checked=s.nodes.arm_sim.mode==="legacy";
  if(!armOnline)$("armFrame").removeAttribute("src");else if($("armFrame").getAttribute("src")!==armUrl)$("armFrame").src=armUrl;
  const source=s.speaker.source||"manual";
  if(!draw.initialized)$("identityMode").value=source;
- const sourceNames={manual:"手動選人",voice_detect:"即時聲紋辨識",mock:"模擬聲紋",auto:"聲紋 Topic（相容）"};
+ const sourceNames={manual:"手動選人",voice_detect:"實測（正式聲紋與交付方向）",mock:"模擬聲紋",auto:"聲紋 Topic（相容）"};
  $("identityModeStatus").textContent=(s.nodes.chat.online?"Jarvis 目前使用 ":"下次啟動使用 ")+sourceNames[source];
  const users=s.snapshot?.users||[];
  const userKey=JSON.stringify(users);
  if(userKey!==draw.userKey){
   draw.userKey=userKey;
-  if(liveConfig)renderMappings(users);
+  if(liveConfig)renderMappings(users.length?users:liveConfig.users||[]);
  }
  $("speakerApply").disabled=s.nodes.mock_speaker.online&&!s.nodes.mock_speaker.managed;
  const observation=s.speaker.observation;
  drawSpeakerScores(observation,s.speaker.last_scored);
+ drawLiveResult(s,users.length?users:(liveConfig?.users||[]));
  const profile=observation.user_id;
  const mapped=liveConfig?.profile_map?.[profile]||profile;
  const user=users.find(item=>item.user_id===mapped);
  const identityLabel=user?profile+" → "+user.user_id:profile?profile+"（未對應）":observation.status;
- $("speakerObservation").textContent=(observation.status==="unavailable"?"尚無有效觀測（未啟動或已超過 3 秒）\n":observation.source==="voice_detect"?"真實聲紋 · "+identityLabel+" · "+(observation.azimuth_deg==null?"方位未提供":observation.azimuth_deg+"°")+"\n":"目前模擬觀測\n")+JSON.stringify(observation,null,2);
+ const area=observation.delivery_location==="Place_L"?"A · 左交付區":observation.delivery_location==="Place_R"?"B · 右交付區":"交付方向未確認";
+ $("micCalibrationStatus").textContent=s.speaker?.calibration||"等待正式節點回報已套用的校正。";
+ $("speakerObservation").textContent=(observation.status==="unavailable"?"尚無有效觀測（未啟動或已超過 3 秒）\n":observation.source==="voice_detect"?"正式聲紋 · "+identityLabel+" · "+area+"\n":"目前模擬觀測\n")+JSON.stringify(observation,null,2);
  if(!draw.initialized){$("speakerActor").value=s.speaker.config.user_id;$("speakerLocation").value=s.speaker.config.location;$("speakerAngle").value=s.speaker.config.azimuth_deg;draw.initialized=true;}
  if(!s.nodes.chat.online)$("jarvisFrame").removeAttribute("src");
- const jarvisOnline=s.nodes.chat.online;$("jarvisOffline").style.display=jarvisOnline?"none":"block";$("jarvisFrame").style.display=jarvisOnline?"block":"none";const jarvisUrl="http://"+location.hostname+":"+s.chat_port+"/";$("jarvisOpen").href=jarvisUrl;if(jarvisOnline&&$("jarvisFrame").getAttribute("src")!==jarvisUrl)$("jarvisFrame").src=jarvisUrl;
+ const jarvisOnline=s.nodes.chat.online;$("jarvisOffline").style.display=jarvisOnline?"none":"block";$("jarvisFrame").style.display=jarvisOnline?"block":"none";const jarvisUrl="/ui/chat/";$("jarvisOpen").href=jarvisUrl;if(jarvisOnline&&$("jarvisFrame").getAttribute("src")!==jarvisUrl)$("jarvisFrame").src=jarvisUrl;
  for(const [key,n] of Object.entries(s.nodes)){
   const row=$("node-"+key),button=row.querySelector("button");
   const state=n.managed?(n.online?"執行中":"啟動中"):(n.online?"外部啟動":n.exit_code?"已結束 ("+n.exit_code+")":"已停止");
@@ -284,6 +693,7 @@ function draw(s){
  $("connection").textContent="● 已連線 · Ubuntu-D";$("mode").disabled=s.nodes.state.managed||s.nodes.state.online;
  const snap=s.snapshot, board=$("zones"); board.replaceChildren();
  $("last").textContent=!s.nodes.state.online?"狀態節點離線":s.received?new Date(s.received).toLocaleTimeString():"等待快照";
+ $("workbenchDatabase").textContent=snap?.database?"SQLite · "+snap.database:"";
  if(snap){
   const slots=[...(snap.locations||[])],known=new Set(slots.map(x=>x.location));
   for(const o of snap.objects)if(!known.has(o.location)){slots.push({location:o.location,zone:"其他位置"});known.add(o.location)}
@@ -312,74 +722,547 @@ function draw(s){
 }
 async function log(){const key=$("lognode").value,path="/logs/"+key;$("download").href=path;$("download").download=key+".log";const r=await fetch(path);if(r.ok&&key===$("lognode").value){const text=await r.text();$("log").textContent=text.trim().split("\n").slice(-45).join("\n")||"尚無紀錄"}}
 async function refresh(){if(busy)return;busy=true;try{draw(await api("/api/state"));await log()}catch(e){$("connection").textContent="連線中斷";$("feedback").textContent=e.message}finally{busy=false}}
-$("jarvisReload").onclick=()=>{const frame=$("jarvisFrame");if(frame.getAttribute("src"))frame.src=$("jarvisOpen").href;};
-$("armReload").onclick=()=>{const frame=$("armFrame");if(frame.getAttribute("src"))frame.src=$("armOpen").href;};
+$("jarvisReload").onclick=()=>{const frame=$("jarvisFrame");if(frame.getAttribute("src")){try{frame.contentWindow.location.reload();}catch(_){frame.src=$("jarvisOpen").href;}}};
+$("armReload").onclick=()=>{const frame=$("armFrame");if(frame.getAttribute("src")){try{frame.contentWindow.location.reload();}catch(_){frame.src=$("armOpen").href;}}};
 $("lognode").onchange=log;$("example").onchange=e=>{if(e.target.value)$("message").value=e.target.value};
 $("send").onclick=async()=>{try{const e=await api("/api/send",{text:$("message").value,user_id:$("actor").value,target_zone:$("zone").value});lastId=e.utterance_id;$("sent").textContent=lastId;$("feedback").textContent="";await refresh()}catch(e){$("feedback").textContent=e.message}};
 $("record").onclick=async()=>{$("record").disabled=true;try{await api("/api/record",{user_id:$("micActor").value});$("micStatus").textContent="請開始說話";$("feedback").textContent=""}catch(e){$("feedback").textContent=e.message}await refresh()};
 
 const liveFields={threshold:"liveThreshold",margin:"liveMargin",window_seconds:"liveWindow",update_seconds:"liveInterval",sample_rate_hz:"liveRate"};
+const micLabels=["A","B","C","D"];
+const coordAxes=["X","Y","Z"];
 let liveConfig=null;
 let devices=[];
+let toggleVoiceBusy=false;
+let geometryDrafts={};
+let currentCoordMode="array_m";
+let currentRobotFrame=null;
+
+$("toggleVoiceNode").onclick=async()=>{
+ const action=$("toggleVoiceNode").dataset.action||"start";
+ toggleVoiceBusy=true;$("toggleVoiceNode").disabled=true;
+ try{
+  await api("/api/control",{node:"voice_detect",action,mode:$("mode").value,accept_legacy:$("armLegacy").checked});
+  $("liveFeedback").textContent=action==="start"?"已啟動正式聲紋與方向節點。":"已停止正式聲紋與方向節點。";
+ }catch(error){$("liveFeedback").textContent=error.message;}
+ finally{toggleVoiceBusy=false;await refresh();}
+};
+
 function renderMappings(users){
  const selected=Object.fromEntries([...$("liveMappings").querySelectorAll("select")].map(x=>[x.dataset.profile,x.value]));
  $("liveMappings").replaceChildren();
- for(const profile of liveConfig.profile_ids){
+ const ids=[...(liveConfig?.profile_ids||[])];
+ for(const extra of Object.keys(liveConfig?.profile_map||{})){if(!ids.includes(extra))ids.push(extra);}
+ for(const profile of ids){
   const select=el("select","");select.dataset.profile=profile;
-  select.add(new Option("未對應",""));
+  select.add(new Option("— 未對應使用者 —",""));
   for(const user of users)select.add(new Option(user.name+" · "+user.user_id,user.user_id));
   select.value=selected[profile]??liveConfig.profile_map[profile]??(users.some(u=>u.user_id===profile)?profile:"");
-  const label=el("label",profile+" ");label.append(select);$("liveMappings").append(label);
+  const label=el("label","");label.append(el("strong",profile),el("span","→","arrow"),select);$("liveMappings").append(label);
+ }
+ if(!ids.length)$("liveMappings").append(el("small","目前尚無聲紋 Profile，請點右上角「開啟 open_test_ui」錄音註冊講者後按「重新載入 Profile 名單」。"));
+}
+
+const liveDeviceIds=["liveDevice","liveDeviceB","liveDeviceC","liveDeviceD"];
+const livePairDialog=$("livePairDialog");
+let livePair=null;
+function micEndpoints(inputs){
+ return new Set(inputs.map(input=>input.endpoint_id).filter(Boolean));
+}
+function renderLivePair(){
+ const labels="ABCD";
+ const count=livePair.count||4;
+ const channel=labels[livePair.paired.length];
+ $("livePairTitle").textContent=`配對 ${count} 支麥克風`;
+ const instructions={
+  prepare:`接好並標記實體麥克風 A～${labels[count-1]}，再按「開始配對」。`,
+  unplug:`只拔掉實體麥克風 ${channel} 的 USB 插頭，其餘裝置保持插著。`,
+  plug:`只插回剛才拔掉的麥克風 ${channel}。`,
+  review:`已配對 ${count} 支麥克風。帶入表單後請確認座標、校正與增益，再按儲存。`,
+ };
+ const buttons={prepare:"開始配對",unplug:"已拔掉，檢查",plug:"已插回，檢查",review:"帶入配對與校正"};
+ $("livePairInstruction").textContent=instructions[livePair.phase];
+ $("livePairNext").textContent=buttons[livePair.phase];
+ $("livePairResults").replaceChildren(...livePair.paired.map((endpoint,index)=>{
+  const device=livePair.devices.find(input=>input.endpoint_id===endpoint);
+  return el("li",labels[index]+" · "+(device?(device.id+" · "+device.name):"裝置離線"));
+ }));
+}
+function advanceLivePair(pair,current){
+ if(pair.phase==="prepare"){
+  if(current.size<pair.count)throw Error(`掃描不到 ${pair.count} 個有裝置身分的 WASAPI 輸入。請先接好所有要配對的麥克風。`);
+  pair.connected=current;pair.phase="unplug";
+  return;
+ }
+ const before=pair.phase==="unplug"?pair.connected:pair.unplugged;
+ const removed=[...before].filter(endpoint=>!current.has(endpoint));
+ const added=[...current].filter(endpoint=>!before.has(endpoint));
+ if(pair.phase==="unplug"){
+  if(removed.length!==1||added.length||pair.paired.includes(removed[0]))
+   throw Error("請插回其他裝置，只拔掉這一步指定、尚未配對的麥克風，再檢查。");
+  pair.unplugged=current;pair.phase="plug";
+ }else{
+  if(added.length!==1||removed.length)throw Error("請只插回剛才那支麥克風，再檢查。");
+  pair.paired.push(added[0]);pair.connected=current;
+  pair.phase=pair.paired.length===pair.count?"review":"unplug";
  }
 }
-function renderDevices(current){
- const select=$("liveDevice");select.replaceChildren(new Option("請選擇裝置",""));
- for(const device of devices)select.add(new Option(device.id+" · "+device.name,String(device.id)));
- if(current!==null&&current!==""&&!devices.some(d=>String(d.id)===String(current))){
-  select.add(new Option("裝置 "+current,String(current)));
- }
- select.value=current??"";
+$("pairLiveMics").onclick=()=>{
+ livePair={phase:"prepare",count:Number($("liveMicCount").value)||4,paired:[],devices:[]};
+ $("livePairError").textContent="";
+ renderLivePair();livePairDialog.showModal();
+};
+$("livePairCancel").onclick=()=>livePairDialog.close();
+livePairDialog.oncancel=event=>{if($("livePairNext").disabled)event.preventDefault()};
+$("livePairNext").onclick=async()=>{
+ const pair=livePair;
+ $("livePairNext").disabled=$("livePairCancel").disabled=true;
+ $("livePairError").textContent="";
+ try{
+  pair.devices=(await api("/api/voice-detect/devices")).devices;
+  const current=micEndpoints(pair.devices);
+  if(pair.phase==="review"){
+   if(pair.paired.some(endpoint=>!current.has(endpoint)))throw Error("有已配對的麥克風離線，請插回後再帶入。");
+   const same=pair.paired.every((endpoint,index)=>endpoint===selectedMic(liveDeviceIds[index]).endpoint);
+   devices=pair.devices;
+   liveDeviceIds.forEach((id,index)=>{
+    if(index<pair.count)renderDevices(id,null,pair.paired[index]);
+    else renderDevices(id,null,null);
+   });
+   $("liveLocalization").checked=true;
+   if(!same){
+    const ref=liveConfig?.mi305_preset?.level_reference_dbfs??liveConfig?.default_level_reference_dbfs??null;
+    renderCalibration(ref);
+   }else showCalibration();
+   livePairDialog.close();
+   $("liveFeedback").textContent=`${pair.count} 支配對已帶入並勾選方向辨識。核對座標與增益後，按「儲存全部設定並套用」。`;
+  }else{
+   advanceLivePair(pair,current);
+   renderLivePair();
+  }
+ }catch(error){$("livePairError").textContent=error.message;}
+ finally{$("livePairNext").disabled=$("livePairCancel").disabled=false;}
+};
+
+function selectedMic(id){
+ const option=$(id).selectedOptions[0];
+ return {index:option?.dataset.index??"",endpoint:option?.dataset.endpoint||null};
 }
+function renderDevices(id,current,endpoint=null){
+ const select=$(id);select.replaceChildren(new Option("請選擇裝置",""));
+ function add(label,index,pair){
+  const option=new Option(label,pair||String(index));
+  option.dataset.index=String(index);
+  if(pair)option.dataset.endpoint=pair;
+  select.add(option);
+ }
+ for(const device of devices)add(device.id+" · "+device.name,device.id,device.endpoint_id);
+ const scanned=endpoint?devices.find(device=>device.endpoint_id?.toLowerCase()===endpoint.toLowerCase())
+  :devices.find(device=>String(device.id)===String(current));
+ const key=(scanned?.endpoint_id||endpoint)||(current==null||current===""?"":String(current));
+ if(key&&![...select.options].some(item=>item.value===key)){
+  add(endpoint?"已配對裝置 "+(current??"")+"（待掃描）":"裝置 "+current,current??"",endpoint);
+ }
+ select.value=key;
+}
+
+function showSavedMicInputs(){
+ if(!liveConfig)return;
+ const saved=liveConfig.devices.map((index,i)=>{
+  const endpoint=liveConfig.device_endpoints?.[i];
+  const device=endpoint?devices.find(item=>item.endpoint_id?.toLowerCase()===endpoint.toLowerCase())
+   :devices.find(item=>item.id===index);
+  return `${micLabels[i]} · #${device?.id??index}${device?" "+device.name:voiceInputsScanned?"（掃描未找到）":"（等待裝置掃描）"}`;
+ });
+ $("savedMicInputs").textContent="已儲存的配對："+(saved.join(" ／ ")||"尚未指定麥克風");
+}
+
+function updateLocMethodHint(){
+ const hints={
+  speech_level:"先安靜一兩秒，再開口說話。程式從人聲片段扣除估計的背景音量。",
+  level:"播放測試音或說話，方位約每 0.5 秒更新。",
+  tdoa:"啟動後先固定校準聲源並連續播放寬頻沙沙聲（預設 15 秒），待校準完成後再移動聲源。"
+ };
+ $("liveLocMethodHint").textContent=hints[$("liveLocMethod").value]||"";
+}
+
+function updateRelativePositions(){
+ const count=Number($("liveMicCount").value)||4;
+ const origin=coordAxes.map(ax=>$("liveOrigin"+ax).valueAsNumber);
+ const hasOrigin=origin.every(Number.isFinite);
+ const rows=[];
+ for(let i=0;i<count;i++){
+  const lb=micLabels[i];
+  const pt=coordAxes.map(ax=>$("mic"+ax+lb).valueAsNumber);
+  if(!pt.every(Number.isFinite)||!hasOrigin)continue;
+  const [dx,dy,dz]=pt.map((c,idx)=>c-origin[idx]);
+  const local=currentCoordMode==="robot_base_mm"?[-dy/1000,dx/1000,dz/1000]:[dx,dy,dz];
+  rows.push(el("li",`${lb}　[${local.map(v=>Number(v.toFixed(4))).join(", ")}]`));
+ }
+ $("liveRelativePreview").hidden=!rows.length;
+ $("liveRelativeList").replaceChildren(...rows);
+}
+
+function updateMicCountUi(){
+ const count=Number($("liveMicCount").value)||4;
+ $("micRowD").hidden=count<4;
+ updateRelativePositions();
+ showCalibration();
+}
+
+function readGeometryFromForm(){
+ const numOrNull=v=>{const s=String(v??"").trim();if(s==="")return null;const n=Number(s);return Number.isFinite(n)?n:s;};
+ const origin=coordAxes.map(ax=>numOrNull($("liveOrigin"+ax).value));
+ const source=coordAxes.map(ax=>numOrNull($("liveSource"+ax).value));
+ const positions=micLabels.map(lb=>coordAxes.map(ax=>numOrNull($("mic"+ax+lb).value)));
+ const distances=micLabels.map(lb=>numOrNull($("micDist"+lb).value));
+ return {
+  coordinate_mode:$("liveCoordMode").value,
+  measured:$("liveGeoMeasured").checked,
+  positions,
+  array_origin:origin.every(v=>v===null)?null:origin,
+  calibration_source:source.every(v=>v===null)?null:source,
+  distances:distances.filter(v=>v!==null),
+  clock_jump_samples:$("liveClockJump").value===""?256:Number($("liveClockJump").value),
+  max_extrapolation_seconds:$("liveExtrap").value===""?30:Number($("liveExtrap").value),
+  robot_frame:currentCoordMode==="robot_base_mm"?null:currentRobotFrame,
+ };
+}
+
+function applyGeometryToForm(geo={}){
+ currentCoordMode=geo.coordinate_mode==="robot_base_mm"?"robot_base_mm":"array_m";
+ $("liveCoordMode").value=currentCoordMode;
+ const rb=currentCoordMode==="robot_base_mm";
+ const unit=rb?"mm":"m";
+ $("liveCoordNote").textContent=rb
+  ?"在 TMflow 選 RobotBase 和已校正的量測 TCP。原點、收音孔和喇叭都填同一組 RobotBase 座標。"
+  :"X 朝右、Y 朝前、Z 朝上。原點、收音孔和喇叭都從同一個量測基準填寫。";
+ coordAxes.forEach((ax,i)=>{
+  const u=`${ax}（${unit}）`;
+  $("axisHeader"+ax).textContent=u;
+  $("originLabel"+ax).textContent="原點 "+u;
+  $("sourceLabel"+ax).textContent="校準喇叭 "+u;
+  $("liveOrigin"+ax).value=geo.array_origin?.[i]??"";
+  $("liveSource"+ax).value=geo.calibration_source?.[i]??"";
+ });
+ micLabels.forEach((lb,i)=>{
+  const pt=geo.positions?.[i];
+  coordAxes.forEach((ax,idx)=>{
+   const val=(!rb&&idx===2&&Array.isArray(pt)&&pt.length===2)?0:(pt?.[idx]??"");
+   $("mic"+ax+lb).value=val??"";
+  });
+  $("micDist"+lb).value=geo.distances?.[i]??"";
+ });
+ $("liveGeoMeasured").checked=geo.measured===true;
+ $("liveClockJump").value=geo.clock_jump_samples??256;
+ $("liveExtrap").value=geo.max_extrapolation_seconds??30;
+ currentRobotFrame=rb?null:(geo.robot_frame??null);
+ updateMicCountUi();
+}
+
+$("liveCoordMode").onchange=()=>{
+ const nextMode=$("liveCoordMode").value;
+ geometryDrafts[currentCoordMode]=readGeometryFromForm();
+ applyGeometryToForm({...(geometryDrafts[nextMode]||{}),coordinate_mode:nextMode});
+};
+$("liveMicCount").onchange=updateMicCountUi;
+$("liveLocMethod").onchange=updateLocMethodHint;
+for(const ax of coordAxes)$("liveOrigin"+ax).oninput=updateRelativePositions;
+for(const lb of micLabels)for(const ax of coordAxes)$("mic"+ax+lb).oninput=updateRelativePositions;
+
+function renderCalibration(reference,trims=[]){
+ $("micCalibrationRows").replaceChildren(...liveDeviceIds.map((_,index)=>{
+  const tr=el("tr","");
+  const tdMic=el("td","ABCD"[index]);tdMic.style.fontWeight="700";
+  const ref=el("input","");ref.type="number";ref.min="-120";ref.max="0";ref.step="any";
+  ref.value=reference?.[index]??"";
+  const trim=el("input","");trim.type="number";trim.min="-24";trim.max="24";trim.step="any";
+  trim.value=trims[index]??0;
+  const tdRef=el("td","");tdRef.append(ref);
+  const tdTrim=el("td","");tdTrim.append(trim);
+  const tdDiff=el("td","—");tdDiff.style.fontFamily="Consolas,monospace";
+  tr.append(tdMic,tdRef,tdTrim,tdDiff);
+  ref.oninput=trim.oninput=showCalibration;
+  return tr;
+ }));
+ showCalibration();
+}
+function showCalibration(){
+ const rows=[...$("micCalibrationRows").children];
+ const formCount=Number($("liveMicCount").value)||4;
+ const selectedCount=liveDeviceIds.slice(0,formCount).filter(id=>$(id).value!=="").length;
+ const count=Math.max(selectedCount,formCount);
+ const inputs=rows.slice(0,count).map(row=>[...row.querySelectorAll("input")].map(input=>input.value));
+ const ready=inputs.length>=3&&inputs.every(row=>row.every(value=>value!==""));
+ const effective=inputs.map(([ref,trim])=>Number(ref)-Number(trim));
+ const mean=effective.reduce((total,value)=>total+value,0)/(effective.length||1);
+ rows.forEach((row,index)=>{
+  row.hidden=index>=formCount;
+  const diffCell=row.children[3];
+  if(diffCell){
+   const d=mean-effective[index];
+   diffCell.textContent=ready&&index<count?(d>=0?"+":"")+d.toFixed(2)+" dB":"—";
+  }
+ });
+}
+
+function serializeOrder(order){
+ if(!Array.isArray(order)||!order.length)return "auto";
+ const key=order.join(",");
+ return ["B,A","A,B","A","B"].includes(key)?key:"B,A";
+}
+function parseOrder(val){
+ return val==="auto"?null:val.split(",").filter(Boolean);
+}
+
 async function loadVoiceSettings(){
- const data=await api("/api/voice-detect");
+ renderVoiceSettings(await api("/api/voice-detect"));
+}
+function renderVoiceSettings(data){
  liveConfig=data;
  for(const [key,id] of Object.entries(liveFields))$(id).value=data.settings[key];
- renderDevices(data.device);
+ const extra=data.extra_settings||{};
+ $("liveMinSpeech").value=extra.speaker_min_speech_seconds??0.45;
+ $("liveSpeechGap").value=extra.speech_gap_seconds??0.8;
+ $("liveVadMode").value=String(extra.vad_mode??1);
+ $("liveCalibSec").value=extra.calibration_seconds??15;
+ $("liveMaxClockAge").value=extra.max_clock_age_seconds??0;
+ $("liveEnableSpeaker").checked=data.enable_speaker_recognition!==false;
+ $("liveLocalization").checked=!!data.enable_localization;
+ $("liveMicCount").value=String(data.microphone_count===3?3:4);
+ $("liveCaptureMode").value=data.capture_mode||"exclusive";
+ $("liveLocMethod").value=data.localization_method||"speech_level";
+ $("liveSpeakerOrder").value=serializeOrder(data.speaker_input_order);
+ updateLocMethodHint();
+ liveDeviceIds.forEach((id,index)=>renderDevices(id,data.devices[index]??null,data.device_endpoints?.[index]));
+ $("liveArrayConfig").value=data.array_config||"config/array_level.json";
+ $("importMicPairing").disabled=!data.upstream_pairing;
+ $("loadMi305Preset").disabled=!data.mi305_preset;
+ $("resetMicCalibration").disabled=!Object.hasOwn(data,"default_level_reference_dbfs");
+ geometryDrafts={};
+ applyGeometryToForm(data.geometry||{});
+ renderCalibration(data.level_reference_dbfs,data.level_trim_db);
+ showSavedMicInputs();
  $("liveMappings").replaceChildren();
  renderMappings(data.users);
- $("liveProfileStatus").textContent=data.profile_error||(data.profile_ids.length+" 筆 profile · "+data.profile_path);
+ $("liveProfileStatus").textContent=data.profile_error||(data.profile_ids.length+" 筆已註冊 Profile · 資料庫 "+data.profile_path);
+ drawVoiceCompass(null,"");
 }
+
+let voiceInputsScanned=false;
+async function scanVoiceInputs(){
+ devices=(await api("/api/voice-detect/devices")).devices;
+ voiceInputsScanned=true;
+ liveDeviceIds.forEach(id=>{
+  const {index,endpoint}=selectedMic(id);
+  renderDevices(id,index,endpoint);
+ });
+ showSavedMicInputs();
+}
+
 async function liveAction(action){
- const buttons=["applyIdentitySource","scanVoiceDevices","reloadVoiceSettings","saveVoiceSettings"].map(id=>$(id));
+ const buttons=["applyIdentitySource","scanVoiceDevices","reloadVoiceSettings","saveVoiceSettings","reloadProfileList"].map(id=>$(id)).filter(Boolean);
  for(const button of buttons)button.disabled=true;
  try{$("liveFeedback").textContent="";await action();}catch(error){$("liveFeedback").textContent=error.message;}
  finally{for(const button of buttons)button.disabled=false;}
 }
-$("reloadVoiceSettings").onclick=()=>liveAction(loadVoiceSettings);
+$("reloadVoiceSettings").onclick=()=>liveAction(async()=>{
+ await loadVoiceSettings();
+ $("liveFeedback").textContent="已重新從設定檔讀取配對與校正。";
+});
+$("reloadProfileList").onclick=()=>liveAction(async()=>{
+ await loadVoiceSettings();
+ $("profileMapStatus").textContent="已重新讀取 Profile 名單。";
+});
+$("saveProfileMap").onclick=async()=>{
+ const button=$("saveProfileMap");button.disabled=true;
+ try{
+  const profile_map=Object.fromEntries([...$("liveMappings").querySelectorAll("select")].filter(x=>x.value).map(x=>[x.dataset.profile,x.value]));
+  const data=await api("/api/voice-detect/profile-map",{profile_map});
+  liveConfig.profile_map=data.profile_map;
+  const pairs=Object.entries(data.profile_map).map(([p,u])=>p+" → "+u);
+  $("profileMapStatus").textContent="✅ 已儲存，Jarvis 下一輪立即生效："+(pairs.join("、")||"（全部未對應）");
+ }catch(error){$("profileMapStatus").textContent="❌ "+error.message;}
+ finally{button.disabled=false;}
+};
+$("launchVoiceTestUi").onclick=()=>liveAction(async()=>{
+ const result=await api("/api/voice-detect/test-ui",{});
+ const link=$("voiceTestUiLink");
+ link.href=result.url;link.hidden=false;
+ $("stopVoiceTestUi").hidden=false;
+ $("voiceTestDatabase").textContent="主控台使用的 Windows 聲紋資料庫 · "+result.profile_path;
+ $("voiceTestDatabase").hidden=false;
+ window.open(result.url,"_blank","noopener");
+ $("liveFeedback").textContent="原版工具已啟動。完成聲紋註冊或改 ID 後，回主控台按「重新載入 Profile 名單」。";
+});
+$("stopVoiceTestUi").onclick=()=>liveAction(async()=>{
+ await api("/api/voice-detect/test-ui",{action:"stop"});
+ $("voiceTestUiLink").hidden=$("stopVoiceTestUi").hidden=$("voiceTestDatabase").hidden=true;
+ $("liveFeedback").textContent="原版工具已停止。";
+});
 $("scanVoiceDevices").onclick=()=>liveAction(async()=>{
- devices=(await api("/api/voice-detect/devices")).devices;
- renderDevices($("liveDevice").value);
+ await scanVoiceInputs();
  $("liveFeedback").textContent="找到 "+devices.length+" 個 Windows WASAPI 輸入。";
 });
+$("loadMi305Preset").onclick=()=>{
+ const preset=liveConfig?.mi305_preset;
+ if(!preset)return;
+ geometryDrafts[currentCoordMode]=readGeometryFromForm();
+ $("liveMicCount").value=String(preset.microphone_count||4);
+ $("liveRate").value=preset.sample_rate_hz||48000;
+ $("liveCaptureMode").value="exclusive";
+ applyGeometryToForm(preset);
+ if(Array.isArray(preset.device_names)&&preset.device_names.length===4&&devices.length){
+  const matched=preset.device_names.map(name=>devices.filter(d=>d.name===name));
+  if(matched.every(m=>m.length===1)){
+   matched.forEach(([dev],i)=>renderDevices(liveDeviceIds[i],dev.id,dev.endpoint_id));
+  }
+ }
+ renderCalibration(preset.level_reference_dbfs??liveConfig.default_level_reference_dbfs);
+ $("liveArrayConfig").value="config/array_level.json";
+ $("liveFeedback").textContent="已載入目前四支 MI-305 的座標、原點與同點基準。確認 WASAPI 裝置後請按「儲存全部設定並套用」。";
+};
+$("importMicPairing").onclick=()=>{
+ const pair=liveConfig?.upstream_pairing;
+ if(!pair)return;
+ if(pair.devices?.length===3)$("liveMicCount").value="3";
+ else if(pair.devices?.length===4)$("liveMicCount").value="4";
+ liveDeviceIds.forEach((id,index)=>renderDevices(id,pair.devices?.[index]??null,pair.device_endpoints?.[index]??null));
+ if(pair.geometry&&Array.isArray(pair.geometry.positions)&&pair.geometry.positions.length>=3){
+  applyGeometryToForm(pair.geometry);
+  if(pair.geometry.live_method)$("liveLocMethod").value=pair.geometry.live_method;
+  updateLocMethodHint();
+ }
+ renderCalibration(pair.level_reference_dbfs??liveConfig.default_level_reference_dbfs);
+ $("liveFeedback").textContent="已帶入組員工具（ui_settings.json）的麥克風配對、座標與基準，請按「儲存全部設定並套用」。";
+};
+$("importGeometryJson").onchange=async event=>{
+ const file=event.target.files[0];
+ event.target.value="";
+ if(!file)return;
+ try{
+  const data=JSON.parse(await file.text());
+  const rb="robot_base_positions_mm" in data;
+  const positions=rb?data.robot_base_positions_mm:data.positions_m;
+  const origin=rb?data.robot_base_array_origin_mm:data.array_origin_m;
+  if(!Array.isArray(positions)||![3,4].includes(positions.length))throw Error("座標 JSON 須包含 3 或 4 組 A～D 麥克風座標");
+  const threeOnly=data.geometry_measured===true&&Array.isArray(positions[3])&&positions[3].every(c=>c===null);
+  $("liveMicCount").value=String(threeOnly?3:positions.length);
+  geometryDrafts[currentCoordMode]=readGeometryFromForm();
+  applyGeometryToForm({
+   coordinate_mode:rb?"robot_base_mm":"array_m",
+   measured:data.geometry_measured===true,
+   positions,
+   array_origin:origin,
+   calibration_source:rb?data.robot_base_calibration_source_mm:data.calibration_source_m,
+   robot_frame:data.robot_frame,
+   clock_jump_samples:data.clock_jump_samples??256,
+   max_extrapolation_seconds:data.max_extrapolation_seconds??30,
+   distances:readGeometryFromForm().distances,
+  });
+  if(Array.isArray(data.level_reference_dbfs))renderCalibration(data.level_reference_dbfs);
+  $("liveFeedback").textContent=`已匯入座標檔 ${file.name}，確認後請按「儲存全部設定並套用」。`;
+ }catch(error){$("liveFeedback").textContent="匯入座標 JSON 失敗："+error.message;}
+};
+$("exportGeometryJson").onclick=()=>{
+ const g=readGeometryFromForm();
+ const rb=g.coordinate_mode==="robot_base_mm";
+ const out={geometry_measured:g.measured};
+ const count=Number($("liveMicCount").value)||4;
+ const pts=g.positions.slice(0,count);
+ if(rb){
+  out.robot_base_positions_mm=pts;
+  if(g.array_origin)out.robot_base_array_origin_mm=g.array_origin;
+  if(g.calibration_source)out.robot_base_calibration_source_mm=g.calibration_source;
+ }else{
+  out.positions_m=pts;
+  if(g.array_origin)out.array_origin_m=g.array_origin;
+  if(g.calibration_source)out.calibration_source_m=g.calibration_source;
+  if(g.robot_frame)out.robot_frame=g.robot_frame;
+ }
+ out.clock_jump_samples=g.clock_jump_samples;
+ out.max_extrapolation_seconds=g.max_extrapolation_seconds;
+ const calRows=[...$("micCalibrationRows").children].slice(0,count).map(r=>r.querySelectorAll("input")[0]?.value);
+ if(calRows.every(v=>v!==""))out.level_reference_dbfs=calRows.map(Number);
+ const blob=new Blob([JSON.stringify(out,null,2)+"\n"],{type:"application/json"});
+ const a=document.createElement("a");
+ a.href=URL.createObjectURL(blob);a.download="array_geometry.json";a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+$("resetMicCalibration").onclick=()=>{
+ const defaultReference=liveConfig?.mi305_preset?.level_reference_dbfs??liveConfig?.default_level_reference_dbfs??null;
+ renderCalibration(defaultReference);
+ $("liveFeedback").textContent=defaultReference?"已還原校正檔同點基準並將微調歸零。":"儲存後將使用校正檔預設基準。";
+};
+liveDeviceIds.forEach(id=>$(id).onchange=showCalibration);
+$("liveLocalization").onchange=showCalibration;
 $("applyIdentitySource").onclick=()=>liveAction(async()=>{
  await api("/api/speaker-source",{source:$("identityMode").value});
- $("liveFeedback").textContent="已套用，從 Jarvis 下一輪開始生效。";
+ $("liveFeedback").textContent="已套用身分來源，從 Jarvis 下一輪開始生效。";
  await refresh();
 });
 $("liveSpeakerForm").onsubmit=event=>{
  event.preventDefault();
+ if($("saveVoiceSettings").disabled)return;
  liveAction(async()=>{
+  const micCount=Number($("liveMicCount").value)||4;
   const settings=Object.fromEntries(Object.entries(liveFields).map(([key,id])=>[key,Number($(id).value)]));
+  const extra_settings={
+   speaker_min_speech_seconds:Number($("liveMinSpeech").value),
+   speech_gap_seconds:Number($("liveSpeechGap").value),
+   vad_mode:Number($("liveVadMode").value),
+   calibration_seconds:Number($("liveCalibSec").value),
+   max_clock_age_seconds:Number($("liveMaxClockAge").value),
+  };
   const profile_map=Object.fromEntries([...$("liveMappings").querySelectorAll("select")].filter(x=>x.value).map(x=>[x.dataset.profile,x.value]));
-  const device=$("liveDevice").value;
-  await api("/api/voice-detect",{settings,profile_map,device:device===""?null:Number(device),restart:true});
-  await loadVoiceSettings();
-  $("liveFeedback").textContent="已儲存設定。";
+  const channels=liveDeviceIds.slice(0,micCount).map(selectedMic);
+  const activeChannels=channels.filter(channel=>channel.index!=="");
+  if(channels.slice(0,activeChannels.length).some(channel=>channel.index===""))throw Error("麥克風請從 A 起依序選擇，中間不可跳空。");
+  const enableLoc=$("liveLocalization").checked;
+  if(enableLoc&&activeChannels.length!==micCount)throw Error(`啟用方向辨識時，請選滿 ${micCount} 支麥克風（A～${"ABCD"[micCount-1]}）。`);
+  const payload={
+   settings,
+   extra_settings,
+   enable_speaker_recognition:$("liveEnableSpeaker").checked,
+   enable_localization:enableLoc,
+   microphone_count:micCount,
+   capture_mode:$("liveCaptureMode").value,
+   localization_method:$("liveLocMethod").value,
+   speaker_input_order:parseOrder($("liveSpeakerOrder").value),
+   geometry:readGeometryFromForm(),
+   profile_map,
+   devices:activeChannels.map(channel=>Number(channel.index)),
+   device_endpoints:activeChannels.map(channel=>channel.endpoint),
+   array_config:$("liveArrayConfig").value.trim()||"config/array_level.json",
+   restart:true,
+  };
+  const calCount=enableLoc?activeChannels.length:micCount;
+  const calibration=[...$("micCalibrationRows").children].slice(0,calCount)
+   .map(row=>[...row.querySelectorAll("input")].map(input=>input.value));
+  const customReference=calibration.some(([ref])=>ref!=="");
+  if(customReference&&calibration.some(row=>row.includes("")))
+   throw Error("請填寫各軌的同點基準與增益，或將基準留空並把增益歸零以使用校正檔。");
+  if(!customReference&&calibration.some(([,trim])=>Number(trim)!==0))
+   throw Error("調整增益前須填寫各軌的同點基準。");
+  payload.level_reference_dbfs=customReference?calibration.map(row=>Number(row[0])):null;
+  payload.level_trim_db=calibration.map(row=>Number(row[1]));
+  $("liveFeedback").textContent="正在儲存並讀回設定…";
+  const saved=await api("/api/voice-detect",payload);
+  renderVoiceSettings(saved);
+  const timestamp=saved.saved_at?" · "+new Date(saved.saved_at*1000).toLocaleString():"";
+  const applied={starting:"正式節點正在重啟，請查看上方「目前收音」。",saved:"下次啟動正式節點時套用。",error:"正式節點重啟失敗："+saved.apply_error};
+  $("liveFeedback").textContent="";
+  $("liveSaveResult").textContent="已寫入並讀回麥克風設定"+timestamp+"。"+(applied[saved.apply_status]||"");
  });
 };
-loadVoiceSettings().catch(error=>{$("liveFeedback").textContent=error.message;});
+liveAction(async()=>{
+ await loadVoiceSettings();
+ await scanVoiceInputs();
+});
 
-$("speakerApply").onclick=async()=>{try{const angle=$("speakerAngle").value;if(!angle.trim()||!Number.isFinite(Number(angle)))throw Error("請輸入有效方位角");await api("/api/speaker",{user_id:$("speakerActor").value.trim(),location:$("speakerLocation").value.trim(),azimuth_deg:Number(angle)});$("feedback").textContent="模擬設定已套用；啟動後請核對下方最新觀測。";await refresh()}catch(e){$("feedback").textContent=e.message}};
+$("mockSetLeft").onclick=()=>{$("speakerLocation").value="A";$("speakerAngle").value="-75";};
+$("mockSetRight").onclick=()=>{$("speakerLocation").value="B";$("speakerAngle").value="75";};
+$("speakerApply").onclick=async()=>{try{const angle=$("speakerAngle").value;if(!angle.trim()||!Number.isFinite(Number(angle)))throw Error("請輸入有效方位角");await api("/api/speaker",{user_id:$("speakerActor").value.trim(),location:$("speakerLocation").value.trim(),azimuth_deg:Number(angle)});$("feedback").textContent="模擬設定已套用；啟動模擬聲紋後可於上方即時卡片與方位盤查看 A→左 / B→右 結果。";await refresh()}catch(e){$("feedback").textContent=e.message}};
 const cPresetSet=new Set(["58","65","70","80","90","98"]);
 let cTtsAudio=null, cTtsBusy=false;
 function collectConsoleTts(){
@@ -447,32 +1330,157 @@ $("cTtsDevice").onclick=async()=>{
  finally{$("cTtsDevice").disabled=false;$("cTtsDevice").textContent="🔊 本機喇叭試播";}
 };
 api("/api/tts").then(fillConsoleTts).catch(()=>{});
+let inventoryDraft=null;
+let inventoryPending=false;
+const inventoryLocationName={Workbrench:"工作檯桌面",Place_L:"左交付區",Place_R:"右交付區",
+ UNKNOWN:"未知",GRIPPER:"夾爪"};
+function inventoryLocation(value){return value?(inventoryLocationName[value]||value):"未設定"}
+function inventorySelect(values,current,label){
+ const select=el("select","");
+ select.setAttribute("aria-label",label);
+ for(const value of new Set([...values,current??""]))select.add(new Option(inventoryLocation(value),value));
+ select.value=current??"";
+ select.onchange=updateInventoryButtons;
+ return select;
+}
+function inventoryChanges(){
+ if(!inventoryDraft)return [];
+ return [...$("inventoryEditorRows").rows].flatMap((row,index)=>{
+  const original=inventoryDraft.local[index];
+  const [location,home]=[...row.querySelectorAll("select")].map(select=>select.value||null);
+  return original.location===location&&original.home_location===home?[]:[
+   {object_id:original.object_id,location,home_location:home}
+  ];
+ });
+}
+function updateInventoryButtons(){
+ const canEdit=!inventoryPending&&inventoryDraft?.editable&&inventoryDraft.local.length>0;
+ $("inventoryEditorSave").disabled=!canEdit||!inventoryChanges().length;
+ $("inventoryEditorSync").disabled=!canEdit||inventoryDraft.remote_revision==null;
+ $("inventoryEditorRead").disabled=inventoryPending;
+ $("inventoryEditorClose").disabled=inventoryPending;
+}
+async function loadInventoryEditor(){
+ const data=await api("/api/workbench-inventory",{action:"read",compare_remote:true});
+ inventoryDraft=data;
+ $("inventoryEditorDatabase").textContent="SQLite · "+data.database;
+ const remote=new Map((data.remote||[]).map(row=>[row.object_id,row]));
+ const identical=data.remote&&data.local.length===data.remote.length&&data.local.every(row=>{
+  const other=remote.get(row.object_id);
+  return other&&["name","owner","location","home_location"].every(key=>row[key]===other[key]);
+ });
+ const remoteOnly=[...remote.keys()].filter(id=>!data.local.some(row=>row.object_id===id));
+ const summary=data.remote===null?`讀取失敗 · ${data.remote_error}`:
+  identical?"庫存一致":data.remote.length?`庫存有差異 · ${data.remote.length} 件`:"遠端庫存為空";
+ $("inventoryEditorRemote").textContent=`TM5 · ${data.remote_url} · ${summary}`+
+  (remoteOnly.length?` · 遠端另有 ${remoteOnly.join("、")}`:"");
+ $("inventoryEditorRows").replaceChildren(...data.local.map(item=>{
+  const row=el("tr","");
+  const name=el("th",`${item.name} · ${item.object_id}`);name.scope="row";name.append(el("small",item.owner));
+  row.append(name);
+  const current=inventorySelect(data.locations,item.location,item.object_id+" 目前位置");
+  const home=inventorySelect(["",...data.storage_slots],item.home_location,item.object_id+" 預設歸位格");
+  current.disabled=home.disabled=!data.editable;
+  row.insertCell().append(current);row.insertCell().append(home);
+  const status=remote.get(item.object_id);
+  const remoteLocation=row.insertCell();
+  remoteLocation.textContent=status?inventoryLocation(status.location):"—";
+  if(status&&(status.name!==item.name||status.owner!==item.owner)){
+   remoteLocation.append(el("small",status.name+" · "+status.owner));
+  }
+  row.insertCell().textContent=status?inventoryLocation(status.home_location):"—";
+  return row;
+ }));
+ updateInventoryButtons();
+}
+async function inventoryAction(action){
+ if(inventoryPending)return;
+ inventoryPending=true;updateInventoryButtons();
+ const status=$("inventoryEditorStatus");
+ status.textContent=action==="read"?"讀取主控台與 TM5 庫存…":"正在儲存庫存…";
+ try{
+  if(action==="read"){
+   await loadInventoryEditor();
+   status.textContent=inventoryDraft.editable?"":"請等手臂待命、關閉串聯後再校正。";
+  }else{
+   const result=await api("/api/workbench-inventory",{action,objects:inventoryChanges(),
+    local_revision:inventoryDraft.local_revision,remote_revision:inventoryDraft.remote_revision,
+    remote_url:inventoryDraft.remote_url});
+   const saved=result.saved?`已儲存 ${result.saved} 件物品`:"主控台庫存已核對";
+   status.textContent=result.synced?saved+"，TM5 讀回的庫存與主控台一致。":
+    result.sync_error?saved+"。TM5 同步未確認 · "+result.sync_error:saved+"至主控台 SQLite。";
+   await loadInventoryEditor();
+   await refresh();
+  }
+ }catch(error){status.textContent=error.message;}
+ finally{inventoryPending=false;updateInventoryButtons();}
+}
+$("inventoryEditorOpen").onclick=()=>{
+ $("inventoryEditor").showModal();
+ inventoryAction("read");
+};
+$("inventoryEditorClose").onclick=()=>$("inventoryEditor").close();
+$("inventoryEditor").oncancel=event=>{if(inventoryPending)event.preventDefault()};
+$("inventoryEditorRead").onclick=()=>inventoryAction("read");
+$("inventoryEditorSave").onclick=()=>inventoryAction("save");
+$("inventoryEditorSync").onclick=()=>inventoryAction("save_and_sync");
+let armRequestPending=false;
 $("armBackend").onchange=()=>{
- const isLan=$("armBackend").value==="lan"&&$("armToggleBtn").dataset.enabled!=="1";
+ const isLan=$("armBackend").value==="lan";
  $("armRemoteUrl").disabled=!isLan;$("armToken").disabled=!isLan;
+ $("armPushInventory").disabled=!isLan||armRequestPending;
+ $("armPullInventory").disabled=!isLan||armRequestPending;
+ $("armProbeBtn").disabled=!isLan||armRequestPending;
 };
 $("armRemoteUrl").oninput=()=>{
  const u=$("armRemoteUrl").value.trim();
  if(u.startsWith("http"))$("armRemoteOpen").href=u.endsWith("/")?u:(u+"/");
 };
+function armConnectionPayload(action){
+ const payload={action,remote_url:$("armRemoteUrl").value.trim()};
+ if($("armToken").value.trim())payload.auth_token=$("armToken").value.trim();
+ return payload;
+}
 $("armProbeBtn").onclick=async()=>{
  try{
-  $("armProbeBtn").disabled=true;$("armProbeStatus").textContent="正在連線測試遠端手臂單節點…";
-  const payload={action:"probe",remote_url:$("armRemoteUrl").value.trim()};
-  if($("armToken").value.trim())payload.auth_token=$("armToken").value.trim();
-  const r=await api("/api/arm-bridge",payload);
-  $("armProbeStatus").textContent=`✅ 單節點連線成功（${r.remote_url}）｜模式：${r.mode||"—"}｜ROS 執行器：${r.executor_online?"ONLINE":"OFFLINE"}｜狀態：${r.state||"—"}｜持物：${r.held_object||"無"}｜雙機時鐘差：${r.clock_skew_sec>=0?"+":""}${r.clock_skew_sec}s。確認無誤即可按「開啟機械手臂串聯」！`;
+  armRequestPending=true;$("armProbeBtn").disabled=true;
+  $("armProbeStatus").textContent="正在測試遠端手臂連線…";
+  const r=await api("/api/arm-bridge",armConnectionPayload("probe"));
+  $("armToken").value="";
+  const kind=r.simulated===false?"TM5 實機":r.simulated===true?"遠端模擬":"模式未回報";
+  const invNote=r.inventory_match==="match"?` · 庫存一致（${r.remote_inventory_count} 件）`:r.inventory_match==="remote_empty"?" · ⚠ TM5 閘道庫存為 0 件（請按「將主控台庫存發布至 TM5」）":r.inventory_match==="diff"?` · ⚠ 與主控台庫存不同（TM5 ${r.remote_inventory_count} 件）`:"";
+  $("armProbeStatus").textContent=`${kind} · ${r.executor_online?"ONLINE":"OFFLINE"} · ${r.state||"—"} · 持物 ${r.held_object||"無"}${invNote}`;
  }catch(e){$("armProbeStatus").textContent="❌ "+e.message;}
- finally{$("armProbeBtn").disabled=false;}
+ finally{armRequestPending=false;await refresh();}
+};
+$("armPushInventory").onclick=async()=>{
+ if(!confirm("確認桌面實物位置與下方「工作台分布」一致，要將主控台 SQLite 庫存發布至遠端 TM5 閘道？"))return;
+ try{
+  armRequestPending=true;$("armPushInventory").disabled=true;
+  const r=await api("/api/arm-bridge",armConnectionPayload("push_inventory"));
+  $("armToken").value="";
+  $("armProbeStatus").textContent=`✅ 已將主控台 ${r.pushed} 件物品庫存發布至 TM5 閘道！現在可直接按「⚡ 開啟機械手臂串聯」。`;
+ }catch(e){$("armProbeStatus").textContent="❌ "+e.message;}
+ finally{armRequestPending=false;await refresh();}
+};
+$("armPullInventory").onclick=async()=>{
+ if(!confirm("將 TM5 的目前位置和預設歸位格寫入目前主控台的 SQLite？"))return;
+ try{
+  armRequestPending=true;$("armPullInventory").disabled=true;
+  const r=await api("/api/arm-bridge",armConnectionPayload("pull_inventory"));
+  $("armToken").value="";
+  $("armProbeStatus").textContent=`已寫入 ${r.saved} 件物品。核對工作台分布後可開啟串聯。`;
+ }catch(e){$("armProbeStatus").textContent=e.message;}
+ finally{armRequestPending=false;await refresh();}
 };
 $("armToggleBtn").onclick=async()=>{
  const wantEnable=$("armToggleBtn").dataset.enabled!=="1";
  try{
   $("armToggleBtn").disabled=true;
   $("armProbeStatus").textContent=wantEnable?"正在啟動機械手臂串聯與 SQLite 狀態追蹤…":"正在關閉機械手臂串聯…";
-  const payload={action:"set_linkage",enabled:wantEnable,backend:$("armBackend").value,remote_url:$("armRemoteUrl").value.trim()};
-  if($("armToken").value.trim())payload.auth_token=$("armToken").value.trim();
+  const payload=wantEnable?{...armConnectionPayload("set_linkage"),enabled:true,backend:$("armBackend").value}:{action:"set_linkage",enabled:false};
   await api("/api/arm-bridge",payload);
+  $("armToken").value="";
   $("armProbeStatus").textContent=wantEnable?"✅ 機械手臂串聯已開啟！現在可直接在下方 Jarvis 連續對話下達取物、放置、工作區歸位（store）、回待命點與暫停／續跑／放棄放回。":"⏹ 機械手臂串聯已關閉（LLM 對話不再發送手臂指令）。";
   await refresh();
  }catch(e){$("armProbeStatus").textContent="❌ 切換失敗："+e.message;}

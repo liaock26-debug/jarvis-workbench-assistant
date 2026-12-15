@@ -7,6 +7,7 @@ import uuid
 from collections import OrderedDict, deque
 
 from project_a_arm_node.protocol import (
+    DEFAULT_ACTION_TIMEOUT_SEC,
     DEFAULT_INVENTORY,
     DEFAULT_LOCATION_COORDS_M,
     IMMEDIATE_STOP_CONTROLS,
@@ -421,7 +422,7 @@ class ArmSimulator:
     def tick(self):
         if not self.active or self.mode == "PAUSED":
             return
-        default_timeout = 90 if self.active.get("command") == "store" else 60
+        default_timeout = DEFAULT_ACTION_TIMEOUT_SEC
         if self.clock() - self.started_at >= self.active.get("timeout_sec", default_timeout):
             self.fail("TIMEOUT", "Execution deadline exceeded")
             return

@@ -52,6 +52,17 @@ def test_handover_order_and_final_location(sim):
     assert engine.events[-1]["physical_completion"] is False
 
 
+def test_command_without_timeout_expires_after_120_seconds(sim):
+    engine, clock = sim
+    engine.submit(request(clock))
+    clock.value += 119
+    engine.tick()
+    assert engine.active
+    clock.value += 1
+    engine.tick()
+    assert engine.events[-1]["error"]["code"] == "TIMEOUT"
+
+
 def test_pick_then_place_and_home_with_zone_guards(sim):
     engine, clock = sim
     # Zone guard: pick cannot target Workbrench/Place_L, place cannot target A1-B4

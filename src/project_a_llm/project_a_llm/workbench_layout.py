@@ -41,7 +41,7 @@ DELIVERY_PATTERN = (
 )
 DELIVERY_MENTION = re.compile(DELIVERY_PATTERN + r"|交付區")
 DELIVERY_DESTINATION = re.compile(
-    rf"(?:放到|放在|放去|放進|放|送到|送去|送至|送|拿到|拿去|拿至|移到|移去|搬到|搬去|擺在|擺到|交到|到|至)({DELIVERY_MENTION.pattern})"
+    rf"(?:放到|放在|放去|放進|放|送到|送去|送至|送|拿到|拿去|拿至|移到|移去|搬到|搬去|擺在|擺到|交到|到|至)\s*({DELIVERY_MENTION.pattern})"
 )
 STORAGE_PATTERN = r"(?:工具箱|工具盒)?[ABＡＢ](?:\s*[1-4１-４]|\s*(?:區|工具箱|工具盒))?(?![A-ZＡ-Ｚ0-9０-９])"
 LOCATION_PATTERN = rf"{DELIVERY_PATTERN}|交付區|{STORAGE_PATTERN}|(?i:Workbrench)|工作[檯台](?:桌面|上)?|桌面上?|桌上"
@@ -79,6 +79,20 @@ def delivery_mentions(text):
         side = re.fullmatch(r"(?:送到|放到|拿到|去|選)?([左前右])(?:邊|側|方)?[。！!？?]*", compact).group(1)
         found.add(lookup_scope(side + DELIVERY_GROUP))
     return found
+
+
+def apply_observed_delivery(text, target):
+    """Fill an unqualified delivery destination while preserving an explicitly spoken side."""
+    if target not in DELIVERY_LOCATIONS or delivery_mentions(text) != {DELIVERY_GROUP}:
+        return text
+    if re.search(r"如果|假設|不要|先別|是否|在哪|有哪些|為什麼|怎麼|如何|了嗎", text):
+        return text
+    destinations = list(DELIVERY_DESTINATION.finditer(text))
+    if len(destinations) != 1:
+        return text
+    start, end = destinations[0].span(1)
+    side = "左交付區" if target == _left else "右交付區"
+    return text[:start] + side + text[end:]
 
 
 def require_delivery_direction(target, text):

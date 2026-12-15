@@ -30,6 +30,23 @@ def test_jarvis_and_sqlite_share_workbench_definitions(tmp_path):
         validate_tool(call("place", item="筆", location="B"), "U_A")
 
 
+def test_only_the_owner_can_change_the_home_slot(tmp_path):
+    path = tmp_path / "inventory.sqlite3"
+    create_demo(path)
+    text = "修改筆的預設歸位格為 A3"
+    command = storage_command(text)
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        for actor, error in (("", "確認使用者身分"), ("U_B", "只有物品擁有者")):
+            with pytest.raises(ValueError, match=error), db:
+                execute(db, command, text, actor)
+        with db:
+            assert execute(db, command, text, "U_A") == {
+                "object_id": "P01", "location": "A1", "home_location": "A3",
+            }
+        assert tuple(db.execute("SELECT location, home_location FROM objects WHERE object_id='P01'").fetchone()) == ("A1", "A3")
+
+
 def test_pick_with_destination_becomes_placement():
     args = validate_tool(call("pick", item="筆", location="Workbrench"), "U_A")
     assert args["action"] == "place"

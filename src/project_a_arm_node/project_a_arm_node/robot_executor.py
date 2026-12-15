@@ -13,6 +13,7 @@ from project_a_arm_node.driver_base import (
     ExecutionContext,
 )
 from project_a_arm_node.protocol import (
+    DEFAULT_ACTION_TIMEOUT_SEC,
     DEFAULT_INVENTORY,
     IMMEDIATE_STOP_CONTROLS,
     LAN_HEADER,
@@ -491,7 +492,7 @@ class ArmExecutor:
         if cmd == "home":
             phases.append("HOMING")
 
-        timeout_sec = float(data.get("timeout_sec", 90 if cmd == "store" else 60))
+        timeout_sec = float(data.get("timeout_sec", DEFAULT_ACTION_TIMEOUT_SEC))
         ctx = ExecutionContext(data, self.clock() + timeout_sec, clock=self.clock)
         if hasattr(self.driver, "consume_task_config"):
             ctx.task_cfg = self.driver.consume_task_config()

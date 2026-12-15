@@ -12,6 +12,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from std_msgs.msg import String
 
+from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC
 from project_a_llm.arm_sim_core import ArmSimulator, PREFIX, ProtocolError
 
 
@@ -78,7 +79,7 @@ class ArmSimNode(Node):
                             request_id=rid,
                             command="store",
                             sent_at=time.time(),
-                            timeout_sec=90,
+                            timeout_sec=DEFAULT_ACTION_TIMEOUT_SEC,
                             user_id=data.get("user_id", ""),
                             object_ids=[data["args"]["object_id"]],
                         )
@@ -88,7 +89,7 @@ class ArmSimNode(Node):
                             request_id=rid,
                             command="handover",
                             sent_at=time.time(),
-                            timeout_sec=60,
+                            timeout_sec=DEFAULT_ACTION_TIMEOUT_SEC,
                             user_id=data.get("user_id", ""),
                             object_id=data["args"]["object_id"],
                             source_location=data["args"]["source_location"],

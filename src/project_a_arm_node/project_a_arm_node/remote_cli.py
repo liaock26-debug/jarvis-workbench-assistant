@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 from project_a_arm_node.protocol import (
+    DEFAULT_ACTION_TIMEOUT_SEC,
     INJECTABLE_FAULTS,
     LAN_HEADER,
     LAN_TOKEN_HEADER,
@@ -73,7 +74,7 @@ class RemoteArmClient:
                     raise
             raise
 
-    def wait_for_request(self, request_id, after_stream_id=0, timeout_sec=90.0, on_event=None):
+    def wait_for_request(self, request_id, after_stream_id=0, timeout_sec=DEFAULT_ACTION_TIMEOUT_SEC + 10, on_event=None):
         """Stream SSE events (with polling fallback) until `request_id` reaches terminal=True."""
         deadline = time.monotonic() + float(timeout_sec)
         cursor = int(after_stream_id)
@@ -167,7 +168,7 @@ def build_parser():
                 choices=PLACE_ALLOWED_LOCATIONS,
                 help="Target placement zone (Workbrench, Place_L, Place_R)",
             )
-        sp.add_argument("--timeout", type=float, default=60.0)
+        sp.add_argument("--timeout", type=float, default=DEFAULT_ACTION_TIMEOUT_SEC)
         sp.add_argument("--user", default="U_A")
         sp.add_argument("--request-id", default=None)
 
@@ -182,12 +183,12 @@ def build_parser():
         dest="object_ids",
         help="Optional object IDs to return (omit to return all recognized items on Workbrench)",
     )
-    stp.add_argument("--timeout", type=float, default=90.0)
+    stp.add_argument("--timeout", type=float, default=DEFAULT_ACTION_TIMEOUT_SEC)
     stp.add_argument("--user", default="U_A")
     stp.add_argument("--request-id", default=None)
 
     hp = sub.add_parser("home", help="Move empty gripper to standby home pose")
-    hp.add_argument("--timeout", type=float, default=30.0)
+    hp.add_argument("--timeout", type=float, default=DEFAULT_ACTION_TIMEOUT_SEC)
     hp.add_argument("--request-id", default=None)
 
     sub.add_parser("stop", help="Pause current arm execution safely (keep gripper state)")

@@ -81,7 +81,7 @@ JSON 放在 String.data，不是自訂 ROS message。所有端點使用同一 RO
   "request_id":"move-20261123-001",
   "command":"handover",
   "sent_at":1795392000.0,
-  "timeout_sec":60,
+  "timeout_sec":120,
   "user_id":"U_A",
   "object_id":"P01",
   "source_location":"A1",
@@ -95,7 +95,7 @@ JSON 放在 String.data，不是自訂 ROS message。所有端點使用同一 RO
 | request_id | 必填非空字串，≤128 字元；每個新意圖用新 ID，重送同意圖使用完全相同 JSON |
 | command | 必填精確枚舉 |
 | sent_at | 必填有限 Unix 秒數；執行端收到時允許最多舊 10 秒、未來 2 秒，主機需同步時間 |
-| timeout_sec | 動作可選數字 1–300，預設 60 秒；自 accepted 起算整個動作，包含影像與夾爪延遲 |
+| timeout_sec | 動作可選數字 1–300，預設 120 秒；自 accepted 起算整個動作，包含影像與夾爪延遲 |
 | user_id | 動作可選字串，≤64 字元；只追蹤來源，不是授權驗證 |
 | object_id／位置欄位 | 動作需要時必填非空字串，≤128 字元；不需要的欄位不可出現 |
 
@@ -271,6 +271,8 @@ tcp_position_m 為 [x,y,z] 米，workbench 的原點在機座桌面，+X 向右�
 
 `/project_a/workbench/arm_result` 由 **state** 發布、Chat 訂閱，型別 std_msgs/msg/String，reliable／volatile／depth 100。它與手臂的 event 不同：此回執代表對應的資料庫交易已完成。必須以 boot_id＋request_id 關聯，不能只看最近一筆訊息。
 
+`store` 的回執以 `database_locations` 記錄 SQLite 已確認的 `object_id → 格位`，例如 `{"P01":"A1","LEAD01":"B2"}`。單件歸位時也填 `database_location`，多件或無歸位時該欄為 `null`。若逐件 `place_completed` 漏收，state 可依成功、已確認執行的 `task_completed.store_result.stored_objects` 補寫個別物品，並核對工作區來源、物品範圍、預設格和格位占用。缺少可信放置證據時會回報資料庫未能確認，不直接用預設格推定現址。
+
 發送端從 Inventory 取得 `source_location` 與 `target_location` 後，可依 [交付傳輸範例](NODE_API_CONTRACTS.md#交付傳輸範例) 串接 v1。驗收交付成功須收到 `terminal=true`、`execution="completed"`，且 `database_location` 等於請求的 `target_location`。`accepted` 事件只代表手臂接件；`running` 回執表示資料庫已處理到中間階段。早期 `running` 回執可能省略 `outcome`、`milestone` 及 `physical_completion`。
 
 ```json
@@ -285,7 +287,7 @@ tcp_position_m 為 [x,y,z] 米，workbench 的原點在機座桌面，+X 向右�
 | tracking_error | 來源／資料庫位置衝突、或缺少確認里程碑；不能宣告完成 |
 | uncertain | 手臂離線或節點重啟，結果不確定；不自動重試 |
 
-取物後登記 GRIPPER；放置驗證通過後登記目的地；已釋放但放置不確定時登記 UNKNOWN。手臂組只發布 v1 event／state，不應冒充 state 發布此回執。連續對話每件預設最多 90 秒、整批最多 300 秒，遇錯停止後續項目；API 本身 timeout_sec 仍允許 1–300 秒。
+取物後登記 GRIPPER；放置驗證通過後登記目的地；已釋放但放置不確定時登記 UNKNOWN。手臂組只發布 v1 event／state，不應冒充 state 發布此回執。連續對話每件預設最多 120 秒、整批最多 300 秒，遇錯停止後續項目；API 本身 timeout_sec 仍允許 1–300 秒。
 
 ## 9. 從主控台啟動 3D 模擬器
 
@@ -365,7 +367,7 @@ while not pub.get_subscription_count():
         raise RuntimeError("模擬／手臂節點未就緒")
     rclpy.spin_once(node, timeout_sec=0.1)
 request = dict(schema_version="1.0", request_id=str(uuid.uuid4()),
-    sent_at=time.time(), command="handover", timeout_sec=60,
+    sent_at=time.time(), command="handover", timeout_sec=120,
     object_id="P01", source_location="A1", target_location="Workbrench")
 pub.publish(String(data=json.dumps(request, ensure_ascii=False)))
 # 保持節點運行並從另一終端觀察 event，實際應用應以 request_id 訂閱關聯回覆。

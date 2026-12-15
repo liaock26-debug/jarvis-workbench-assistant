@@ -14,7 +14,8 @@ from std_msgs.msg import String
 
 from workbench_interfaces.srv import Inventory
 from project_a_llm.inventory import interpret, ollama_json
-from project_a_llm.workbench_layout import STORAGE_ZONES, TEMPORARY_LOCATIONS
+from project_a_llm.speaker_identity import LEGACY_ZONE_DELIVERY
+from project_a_llm.workbench_layout import STORAGE_ZONES, TEMPORARY_LOCATIONS, apply_observed_delivery
 
 
 def spoken_query(model, question, command, data):
@@ -151,7 +152,10 @@ class WorkbenchAgent(Node):
                 if original != event:
                     raise ValueError("ID_CONFLICT")
             else:
-                text = event["text"]
+                zone = (event.get("target_zone") or "").strip().upper()
+                routed_target = LEGACY_ZONE_DELIVERY.get(zone, "")
+                text = apply_observed_delivery(event["text"], routed_target) if routed_target else event["text"]
+                routed_event = dict(event, text=text)
                 command = interpret(text, self.model, allow_pick=True)
                 if command["action"] == "clarify":
                     result = dict(status="clarify", message="請指定想查詢的資料或要登記的物品與位置。")
@@ -160,7 +164,7 @@ class WorkbenchAgent(Node):
                     if command.get("person") == "@me" and actor in (None, "", "UNKNOWN"):
                         result = dict(status="clarify", message="請先確認使用者身分。")
                     else:
-                        result = self.dispatch(event_id, event, command)
+                        result = self.dispatch(event_id, routed_event, command)
                 self.say(event_id, result["message"])
                 self.recent[event_id] = (event, result)
                 if len(self.recent) > 512:

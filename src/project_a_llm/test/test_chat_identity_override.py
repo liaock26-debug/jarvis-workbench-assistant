@@ -38,12 +38,12 @@ def test_invalid_or_busy_override_is_atomic():
 def test_successful_voice_start_sets_the_name_for_only_that_session():
     n = node()
     n.sessions["other"] = dict(assistant_name="Jarvis")
-    n.voice = SimpleNamespace(start=lambda *args: None)
+    n.voice = SimpleNamespace(start=lambda *args, **kwargs: None)
     ChatNode.start_voice(n, "s", False, None, "Computer", "")
     assert n.sessions["s"]["assistant_name"] == "Computer"
     assert n.sessions["other"]["assistant_name"] == "Jarvis"
 
-    def rejected(*args):
+    def rejected(*args, **kwargs):
         raise ValueError("invalid wake word")
 
     n.voice.start = rejected

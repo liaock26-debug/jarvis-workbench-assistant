@@ -5,14 +5,75 @@
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0c1422;color:#e6edf7}*{box-sizing:border-box}body{margin:0}header{padding:22px 28px;border-bottom:1px solid #29364d;display:flex;justify-content:space-between;gap:16px}h1{font-size:23px;margin:0}small,.muted{color:#9aabc3}main{display:grid;grid-template-columns:1fr 1fr;gap:18px;padding:20px;max-width:1700px;margin:auto}.panel{background:#131f31;border:1px solid #2b3b52;border-radius:14px;padding:18px;min-width:0}h2{font-size:16px;margin-top:0}button,input,textarea,select{font:inherit;color:inherit;background:#1d2d44;border:1px solid #405471;border-radius:8px;padding:10px}button{cursor:pointer}button.primary{background:#166a66}button:disabled{opacity:.45;cursor:default}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}#messages{height:52vh;overflow:auto;padding:12px 0}.bubble{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #438aaf;padding:12px;margin:10px 0;background:#18273c}.user{border-color:#57d4ba}.error{color:#ffb2a8}textarea{width:100%;resize:vertical;margin:10px 0}.badge{background:#233b53;border-radius:20px;padding:7px 14px}#events{height:65vh;overflow:auto}details{border-bottom:1px solid #2b3b52;padding:10px 0}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;color:#b8d4ed}#thinking{max-height:200px;overflow:auto}.help{font-size:12px;line-height:1.6}@media(max-width:850px){main{grid-template-columns:1fr}header{flex-direction:column}#events{height:40vh}}
 .mic-picker{flex-wrap:wrap}.mic-picker select{max-width:min(70vw,320px)}.score-panel{margin-bottom:20px}.score-panel p{margin:6px 0}.score-panel table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}.score-panel th,.score-panel td{text-align:left;border-bottom:1px solid #29364d;padding:6px 8px}.score-panel td:nth-child(2){font-variant-numeric:tabular-nums}.score-panel tr.best{color:#a7e5d2}
 .tts-panel{margin:12px 0}.tts-panel summary{font-weight:600}.tts-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-top:10px}.tts-grid label{display:flex;flex-direction:column;gap:4px;font-size:13px}.tts-inline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.tts-inline input[type=range]{flex:1;padding:0}
+.voice-banner{margin:12px 0;padding:14px 16px;border-radius:12px;border:2px solid #2f435e;background:#101b2b;transition:border-color .15s,background .15s}
+.voice-banner-title{font-size:18px;font-weight:700;margin-bottom:4px}
+.voice-banner-hint{font-size:13px;color:#bfd0e6;margin-bottom:8px;line-height:1.5}
+.voice-banner-transcript{font-size:13px;padding:7px 10px;border-radius:8px;background:#0b1320;border:1px solid #263850;color:#d6e8ff;margin-top:8px}
+.voice-banner.state-listen{border-color:#22c55e;background:#0d281d;box-shadow:0 0 0 3px rgba(34,197,94,.16)}
+.voice-banner.state-record{border-color:#ef4444;background:#2b1219;box-shadow:0 0 0 3px rgba(239,68,68,.2)}
+.voice-banner.state-asr{border-color:#a855f7;background:#221436}
+.voice-banner.state-llm{border-color:#38bdf8;background:#0f2537}
+.voice-banner.state-speak{border-color:#14b8a6;background:#0e2729}
+.voice-banner.state-standby{border-color:#eab308;background:#26200e}
+.voice-banner.state-loading{border-color:#60a5fa;background:#122038}
+.voice-banner.state-warn,.voice-banner.state-error{border-color:#f97316;background:#2c160d}
+.mic-test-box{margin:8px 0 12px;padding:12px 14px;border-radius:10px;border:1px solid #354b68;background:#0f1928}
+.mic-test-box.ok{border-color:#22c55e;background:#0d261b}
+.mic-test-box.warn{border-color:#eab308;background:#26200e}
+.mic-test-box.bad{border-color:#ef4444;background:#2b1219}
+button.accent{background:#1d5bbf;border-color:#3b82f6}
 </style>
 <header><div><h1>Workbench / 對話觀測台</h1><small>麥克風對話 · 語音回覆 · ROS 資料庫與機械手臂控制</small></div><div class="row"><span id="armBadge" class="badge">手臂串聯：未開啟</span><span id="model"></span><span id="phase" class="badge">連線中</span></div></header>
-<main><section class="panel"><div class="row"><h2>對話</h2><select id="actor"><option value="">未指定身分</option><option value="U_A">員工A U_A · A 區（手動）</option><option value="U_B">員工B U_B · B 區（手動）</option></select><button id="new">開始新對話</button></div><p class="help muted">保留近期最多 10 輪上下文，重啟後清空。選擇身分會開始新對話；未指定的手動會話可說「我是員工A」完成登記身分選擇。聲紋模式以主控台觀測為準。支援查詢、搬運、清理桌面與歸位規則。執行模式由資料庫狀態節點決定：3D 連動等待手臂與資料庫確認；一般模式僅派送。</p><div class="row mic-picker">
+<main><section class="panel"><div class="row"><h2>對話</h2><select id="actor"><option value="">未指定身分</option><option value="U_A">員工A U_A · A 區（手動）</option><option value="U_B">員工B U_B · B 區（手動）</option></select><button id="new">開始新對話</button></div><p class="help muted">保留近期最多 10 輪上下文，重啟後清空。選擇身分會開始新對話；未指定的手動會話可說「我是」加上已登記姓名或 ID 選擇身分。聲紋模式以主控台觀測為準。支援查詢、搬運、清理桌面與歸位規則。執行模式由資料庫狀態節點決定：3D 連動等待手臂與資料庫確認；一般模式僅派送。</p><div class="row mic-picker">
   <label>助理麥克風 <select id="voiceMic"><option value="">目前預設</option></select></label>
   <button type="button" id="voiceMicScan">重新掃描</button>
+  <button type="button" id="voiceMicTest" class="accent">🎙️ 測試麥克風（3 秒錄音回放）</button>
+  <button type="button" id="voiceMicDefault">設回推薦預設</button>
 </div>
 <small id="voiceMicStatus" class="muted" role="status"></small>
-<div class="row"><button id="voiceStart" type="button" class="primary">啟用語音喚醒</button><button id="voiceStop" type="button" disabled>關閉麥克風</button><span id="voicePhase" class="badge">語音未啟動</span></div><p class="help muted">先叫 <strong id="wakeHelpName">Jarvis</strong> 開始對話，說完停頓約 0.9 秒。朗讀最終回答時可再次叫同一個名字打斷。聽到「怎麼了？」後再說下一句。打斷播報不會取消搬運。「任務結束」或閒置 60 秒回待機。</p><details class="panel tts-panel"><summary>語音輸出設定（音色 · 語速 · 響度強化）</summary><div class="tts-grid"><label>語音引擎<select id="ttsEngine"><option value="windows">Windows 內建語音（預設・極速）</option><option value="kokoro">Kokoro v1.1 神經男聲（選用・較慢）</option></select></label><label>Kokoro 男聲音色<select id="ttsPreset"><option value="58">#58 沉穩管家男聲</option><option value="65">#65 清亮俐落男聲</option><option value="70">#70 溫和自然男聲</option><option value="80">#80 低沉渾厚男聲</option><option value="90">#90 穩重播報男聲</option><option value="98">#98 明快青年男聲</option><option value="custom">自訂音色編號（58–102 為男聲）</option></select></label><label>音色編號（0–102，男聲 58–102）<input id="ttsSpeakerId" type="number" min="0" max="102" step="1" value="58"></label><label>語速倍率（0.70x–2.00x）<span class="tts-inline"><input id="ttsSpeed" type="range" min="0.7" max="2.0" step="0.05" value="1.25"><input id="ttsSpeedNum" type="number" min="0.7" max="2.0" step="0.05" value="1.25" style="width:78px"></span></label><label>目標響度（LUFS，越接近 -10 越大聲）<input id="ttsTargetLufs" type="number" min="-24" max="-10" step="0.5" value="-13.5"></label><label>額外音量增益（dB，附防破音限幅）<span class="tts-inline"><input id="ttsGainDb" type="range" min="-12" max="12" step="0.5" value="0"><span id="ttsGainReadout" class="muted">0.0 dB</span></span></label></div><div class="row" style="margin-top:10px"><label><input id="ttsLoudnorm" type="checkbox" checked> 啟用響度正規化（改善小聲）</label><label><input id="ttsSplitClauses" type="checkbox"> 長句分段串流播放</label></div><div class="row" style="margin-top:10px"><input id="ttsSampleText" placeholder="留空使用預設示範物品試聽" maxlength="300" style="flex:1;min-width:240px" aria-label="語音試聽測試句"><button id="ttsPreview" type="button">▶ 網頁試聽</button><button id="ttsSave" type="button" class="primary">儲存並套用</button><button id="ttsReset" type="button">恢復預設</button></div><p id="ttsStatus" class="help muted" role="status">讀取語音輸出設定中…</p></details><div class="panel" style="margin:12px 0"><h3>喚醒診斷</h3><div class="row"><label>英文喚醒詞 <input id="wakeName" value="Jarvis" maxlength="40" size="14"></label><label>喚醒門檻 <input id="wakeThreshold" type="number" min="0.01" max="0.99" step="0.01" value="0.25" style="width:85px"></label></div><p class="help muted">停止麥克風後可修改，重新啟用生效。門檻越低越容易觸發，也較易誤觸；可先比較 0.25 與 0.15。英文名字可改為 Computer 等，啟用後助理會用同一個名字自稱。中文名字需換中文模型。</p><button id="wakeTest" type="button" disabled>直接開始聆聽（跳過喚醒詞測試）</button><div id="wakeHealth" role="status">等待音訊資料</div><label class="help">輸入音量（dBFS，並非辨識率） <meter id="micLevel" min="-80" max="0" value="-80" style="width:100%"></meter></label><pre id="wakeStats">尚未啟用</pre><p class="help muted">逐次辨識可信度：模型 API 未提供，不能用音量或命中次數當發音得分。音量有變化且解碼計數增加，只能確認模型有處理音訊；沒有命中不一定是發音問題。</p></div><div class="row"><label><input id="identityBypass" type="checkbox">略過聲紋身分檢查（測試）</label><select id="bypassActor" aria-label="略過聲紋時的測試使用者"><option value="U_A">員工A U_A · A 區</option><option value="U_B">員工B U_B · B 區</option></select><button id="applyIdentity" type="button">套用身分來源</button><span id="identityStatus" role="status"></span></div><p class="help muted">開啟後使用指定測試身分，忽略聲紋未知或過期；關閉恢復原設定。切換會清除模型對話記憶，請重新說出要執行的任務。僅本次會話有效。</p><small id="turnIdentity" class="muted" role="status"></small><div id="armQuickBar" class="row" style="margin-top:8px" hidden><small id="armQuickInfo" class="muted"></small><button id="chatArmStop" type="button">⏸ 暫停手臂</button><button id="chatArmResume" type="button">▶ 繼續執行</button><button id="chatArmAbort" type="button">↩ 放棄並放回</button></div><div id="messages"></div><form id="form"><textarea id="text" rows="3" placeholder="例如：拿我的筆到桌面 → 把工作區的東西收回去 → 手臂回待命點（執行中可說：暫停 / 繼續 / 放棄放回）" maxlength="2000" required></textarea><div class="row"><button id="send" class="primary">送出</button><label><input type="checkbox" id="think">啟用模型思考（較慢）</label><span id="service" class="muted"></span></div></form><p id="evidence" class="help muted"></p><p id="error" class="error"></p><details><summary>模型 thinking 輸出</summary><p class="help muted">只顯示模型 API 實際傳回的 thinking；不代表工具已執行。未回傳時保持空白。</p><pre id="thinking"></pre></details></section><section class="panel">
+<details class="panel tts-panel" id="capturePanel">
+  <summary>收音與斷句設定 <small id="captureSummary" class="muted"></small></summary>
+  <p class="help">說話常被截斷，先增加句尾等待。鍵盤或碰撞聲容易觸發，試著拉長起音時間。</p>
+  <form id="captureForm">
+    <fieldset id="captureFields" disabled style="border:0;padding:0;margin:0;min-width:0">
+      <div class="tts-grid">
+        <label>句尾等待（秒）<input id="pause_seconds" type="number" min="0.4" max="4" step="0.1" required><small class="muted">0.4–4 秒，停頓多久才送出</small></label>
+        <label>單句上限（秒）<input id="max_seconds" type="number" min="5" max="60" step="1" required><small class="muted">5–60 秒，包含句中停頓</small></label>
+        <label>起音時間（秒）<input id="start_seconds" type="number" min="0.1" max="1" step="0.1" required><small class="muted">0.1–1 秒，連續超過門檻才收音</small></label>
+        <label>最低音量（dBFS）<input id="floor_dbfs" type="number" min="-75" max="-15" step="1" required><small class="muted">−75 至 −15，越接近 0 越嚴格</small></label>
+      </div>
+      <p class="help"><strong id="captureLevel">啟動語音後顯示即時音量</strong><br>先安靜幾秒，再正常說話。把最低音量設在兩者之間，系統會依底噪自動提高門檻。若漏收短句，降低門檻或縮短起音時間。</p>
+      <div class="row" style="flex-wrap:wrap">
+        <button type="submit" class="primary">儲存收音設定</button>
+        <button type="button" id="captureReset">填入預設值</button>
+        <button type="button" id="captureReload">讀回已存設定</button>
+      </div>
+    </fieldset>
+  </form>
+  <small id="captureStatus" role="status"></small>
+</details>
+<div id="micTestBox" class="mic-test-box" hidden>
+  <div id="micTestResult" role="status" style="font-size:13px;line-height:1.5;margin-bottom:6px"></div>
+  <audio id="micTestPlayer" controls style="width:100%;height:36px" hidden></audio>
+</div>
+<div class="row" style="margin-top:8px">
+  <button id="voiceStart" type="button" class="primary">啟用語音對話</button>
+  <button id="voiceStop" type="button" disabled>關閉麥克風</button>
+  <button id="wakeTest" type="button" class="accent" disabled>⏭️ 立即開始說話（跳過喚醒）</button>
+  <label style="font-size:13px"><input type="checkbox" id="alwaysListen"> 免喚醒詞直接連續對話</label>
+  <span id="voicePhase" class="badge">語音未啟動</span>
+</div>
+<div id="voiceBanner" class="voice-banner state-off" role="status" aria-live="polite">
+  <div id="voiceBannerTitle" class="voice-banner-title">⚪ 語音對話未啟動</div>
+  <div id="voiceBannerHint" class="voice-banner-hint">建議先點上方「🎙️ 測試麥克風（3 秒錄音回放）」確認聽得到自己的聲音，再點「啟用語音對話」（可勾選「免喚醒詞直接連續對話」直接講話）。</div>
+  <div class="row" style="font-size:12px">
+    <span class="muted">即時收音音量：</span>
+    <meter id="micLevel" min="-80" max="0" low="-55" high="-15" optimum="-20" value="-80" style="flex:1;min-width:140px"></meter>
+    <span id="bannerMicText" class="muted">尚未啟用</span>
+  </div>
+  <div id="voiceLastTranscript" class="voice-banner-transcript">📝 最新語音轉文字：（尚未收到語音辨識文字）</div>
+</div>
+<p class="help muted">喚醒模式下先叫 <strong id="wakeHelpName">Jarvis</strong>（或按「⏭️ 立即開始說話」），看到綠色「🟢 現在請直接說話！」即可開口，說完停頓達設定時間自動轉文字送出。朗讀回答時可叫喚醒詞或按按鈕打斷。說「任務結束」回待機。</p><details class="panel tts-panel"><summary>語音輸出設定（音色 · 語速 · 響度強化）</summary><div class="tts-grid"><label>語音引擎<select id="ttsEngine"><option value="windows">Windows 內建語音（預設・極速）</option><option value="kokoro">Kokoro v1.1 神經男聲（選用・較慢）</option></select></label><label>Kokoro 男聲音色<select id="ttsPreset"><option value="58">#58 沉穩管家男聲</option><option value="65">#65 清亮俐落男聲</option><option value="70">#70 溫和自然男聲</option><option value="80">#80 低沉渾厚男聲</option><option value="90">#90 穩重播報男聲</option><option value="98">#98 明快青年男聲</option><option value="custom">自訂音色編號（58–102 為男聲）</option></select></label><label>音色編號（0–102，男聲 58–102）<input id="ttsSpeakerId" type="number" min="0" max="102" step="1" value="58"></label><label>語速倍率（0.70x–2.00x）<span class="tts-inline"><input id="ttsSpeed" type="range" min="0.7" max="2.0" step="0.05" value="1.25"><input id="ttsSpeedNum" type="number" min="0.7" max="2.0" step="0.05" value="1.25" style="width:78px"></span></label><label>目標響度（LUFS，越接近 -10 越大聲）<input id="ttsTargetLufs" type="number" min="-24" max="-10" step="0.5" value="-13.5"></label><label>額外音量增益（dB，附防破音限幅）<span class="tts-inline"><input id="ttsGainDb" type="range" min="-12" max="12" step="0.5" value="0"><span id="ttsGainReadout" class="muted">0.0 dB</span></span></label></div><div class="row" style="margin-top:10px"><label><input id="ttsLoudnorm" type="checkbox" checked> 啟用響度正規化（改善小聲）</label><label><input id="ttsSplitClauses" type="checkbox"> 長句分段串流播放</label></div><div class="row" style="margin-top:10px"><input id="ttsSampleText" placeholder="留空使用預設示範物品試聽" maxlength="300" style="flex:1;min-width:240px" aria-label="語音試聽測試句"><button id="ttsPreview" type="button">▶ 網頁試聽</button><button id="ttsSave" type="button" class="primary">儲存並套用</button><button id="ttsReset" type="button">恢復預設</button></div><p id="ttsStatus" class="help muted" role="status">讀取語音輸出設定中…</p></details><details class="panel tts-panel"><summary>喚醒詞設定與底層音訊診斷</summary><div class="row" style="margin-top:10px"><label>英文喚醒詞 <input id="wakeName" value="Jarvis" maxlength="40" size="14"></label><label>喚醒門檻 <input id="wakeThreshold" type="number" min="0.01" max="0.99" step="0.01" value="0.25" style="width:85px"></label></div><p class="help muted">停止麥克風後可修改，重新啟用生效。建議使用常見英文詞如 Jarvis 或 Computer（門檻可調低至 0.15 提升靈敏度），或直接勾選上方「免喚醒詞直接連續對話」。</p><div id="wakeHealth" role="status">等待音訊資料</div><pre id="wakeStats">尚未啟用</pre></details><div class="row"><label><input id="identityBypass" type="checkbox">略過聲紋身分檢查（測試）</label><select id="bypassActor" aria-label="略過聲紋時的測試使用者"><option value="U_A">員工A U_A · A 區</option><option value="U_B">員工B U_B · B 區</option></select><button id="applyIdentity" type="button">套用身分來源</button><span id="identityStatus" role="status"></span></div><p class="help muted">開啟後使用指定測試身分，忽略聲紋未知或過期；關閉恢復原設定。切換會清除模型對話記憶，請重新說出要執行的任務。僅本次會話有效。</p><small id="turnIdentity" class="muted" role="status"></small><div id="armQuickBar" class="row" style="margin-top:8px" hidden><small id="armQuickInfo" class="muted"></small><button id="chatArmStop" type="button">⏸ 暫停手臂</button><button id="chatArmResume" type="button">▶ 繼續執行</button><button id="chatArmAbort" type="button">↩ 放棄並放回</button></div><div id="messages"></div><form id="form"><textarea id="text" rows="3" placeholder="例如：拿我的筆到桌面 → 把工作區的東西收回去 → 手臂回待命點（執行中可說：暫停 / 繼續 / 放棄放回）" maxlength="2000" required></textarea><div class="row"><button id="send" class="primary">送出</button><label><input type="checkbox" id="think">啟用模型思考（較慢）</label><span id="service" class="muted"></span></div></form><p id="evidence" class="help muted"></p><p id="error" class="error"></p><details><summary>模型 thinking 輸出</summary><p class="help muted">只顯示模型 API 實際傳回的 thinking；不代表工具已執行。未回傳時保持空白。</p><pre id="thinking"></pre></details></section><section class="panel">
 <div class="score-panel">
   <h2>即時聲紋分數</h2>
   <p id="speakerScoreStatus" class="help muted" role="status">等待聲紋節點送出辨識結果</p>
@@ -26,14 +87,54 @@
 <script>
 let sid=sessionStorage.getItem('workbench-chat-session'),lastEvents='',lastTurns='',busy=false;
 const $=id=>document.getElementById(id);
-async function api(path,data){const r=await fetch(path,data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const apiBase=(typeof location!=='undefined'&&location.pathname&&location.pathname!=='/')?location.pathname.replace(/\/?$/,'/'):'/';
+const apiUrl=p=>apiBase+p.replace(/^\//,'');
+async function api(path,data){const r=await fetch(apiUrl(path),data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
+const captureKeys=['pause_seconds','max_seconds','start_seconds','floor_dbfs'];
+let captureDefaults;
+function fillCapture(values){
+ for(const key of captureKeys)$(key).value=values[key];
+}
+async function syncCapture(save=false){
+ const data=save?{settings:Object.fromEntries(captureKeys.map(key=>[key,Number($(key).value)]))}:undefined;
+ $('captureFields').disabled=true;
+ try{
+  const {settings,defaults}=await api('/api/voice/capture',data);
+  if(defaults)captureDefaults=defaults;
+  fillCapture(settings);
+  $('captureSummary').textContent=' · 等待 '+settings.pause_seconds+' 秒 · 上限 '+settings.max_seconds+' 秒';
+  $('captureStatus').textContent=save?'已儲存，下一次開始聆聽時套用。':'已讀取設定。只影響 Jarvis 對話，不調整喚醒詞或聲紋。';
+ }catch(e){$('captureStatus').textContent='收音設定未同步，請重試。'+e.message}
+ finally{$('captureFields').disabled=false;$('captureReset').disabled=!captureDefaults}
+}
+$('captureForm').onsubmit=e=>{e.preventDefault();return syncCapture(true)};
+$('captureForm').oninput=()=>{$('captureStatus').textContent='有變更尚未儲存'};
+$('captureReset').onclick=()=>{fillCapture(captureDefaults);$('captureForm').oninput()};
+$('captureReload').onclick=()=>syncCapture();
+syncCapture();
+// Use the running inventory's display names without embedding personal data in the page.
+async function loadAccountLabels(){
+ if(!apiBase.startsWith('/ui/chat/'))return;
+ try{
+  const response=await fetch('/api/state',{cache:'no-store'});
+  const users=(await response.json()).snapshot?.users;
+  if(!users?.length){setTimeout(loadAccountLabels,2000);return}
+  for(const id of ['actor','bypassActor']){
+   for(const option of $(id).options){
+    const user=users.find(u=>u.user_id===option.value);
+    if(user)option.textContent=user.name+' '+user.user_id+' · '+user.storage_zone+' 區'+(id==='actor'?'（手動）':'');
+   }
+  }
+ }catch(_){setTimeout(loadAccountLabels,5000)}
+}
+loadAccountLabels();
 async function fresh(){try{const r=await api('/api/session',{user_id:$('actor').value});sid=r.session_id;sessionStorage.setItem('workbench-chat-session',sid);lastEvents='';lastTurns='';$('error').textContent=''}catch(e){$('error').textContent=e.message}}
 $('new').onclick=fresh;
 $('actor').onchange=fresh;
 $('applyIdentity').onclick=async()=>{try{await api('/api/identity',{session_id:sid,bypass_speaker_identity:$('identityBypass').checked,user_id:$('bypassActor').value});$('error').textContent='身分來源已套用，請重新說出任務。'}catch(e){$('error').textContent=e.message}};
-async function voice(action){try{await api('/api/voice',{session_id:sid,action,think:$('think').checked,wake_threshold:Number($('wakeThreshold').value),wake_name:$('wakeName').value.trim(),microphone:$('voiceMic').value});$('error').textContent=''}catch(e){$('error').textContent=e.message}}
+async function voice(action){try{await api('/api/voice',{session_id:sid,action,think:$('think').checked,wake_threshold:Number($('wakeThreshold').value),wake_name:$('wakeName').value.trim(),microphone:$('voiceMic').value,always_listen:$('alwaysListen').checked});$('error').textContent=''}catch(e){$('error').textContent=e.message}}
 
-let scanningMics=false, activeVoice=false, lastScores='';
+let scanningMics=false, testingMic=false, activeVoice=false, lastScores='';
 async function scanMics(){
  if(scanningMics||activeVoice)return;
  scanningMics=true;$('voiceMicScan').disabled=true;
@@ -48,6 +149,29 @@ async function scanMics(){
 }
 $('voiceMicScan').onclick=scanMics;
 $('voiceMic').onchange=()=>sessionStorage.setItem('jarvis-microphone',$('voiceMic').value);
+$('voiceMicDefault').onclick=()=>{$('voiceMic').value='';sessionStorage.setItem('jarvis-microphone','');$('voiceMicStatus').textContent='已切回推薦預設麥克風（RDPSource），可按「🎙️ 測試麥克風」確認。';};
+$('voiceMicTest').onclick=async()=>{
+ if(testingMic||activeVoice)return;
+ testingMic=true;$('voiceMicTest').disabled=true;$('voiceStart').disabled=true;
+ const box=$('micTestBox'),resEl=$('micTestResult'),player=$('micTestPlayer');
+ box.hidden=false;box.className='mic-test-box warn';player.hidden=true;
+ resEl.textContent='🔴 正在錄音測試 3 秒… 請現在對著麥克風說話（例如：「一、二、三，麥克風測試」）！';
+ try{
+  const r=await api('/api/voice/test',{microphone:$('voiceMic').value,duration_sec:3.0});
+  box.className='mic-test-box '+(r.verdict==='ok'?'ok':r.verdict==='quiet'?'warn':'bad');
+  resEl.textContent=r.message;
+  if(r.audio_wav_b64){
+   player.src='data:audio/wav;base64,'+r.audio_wav_b64;
+   player.hidden=false;
+   try{await player.play();}catch(_){}
+  }
+ }catch(e){
+  box.className='mic-test-box bad';
+  resEl.textContent='❌ 麥克風測試失敗：'+e.message;
+ }finally{
+  testingMic=false;$('voiceMicTest').disabled=activeVoice;$('voiceStart').disabled=busy||activeVoice;
+ }
+};
 
 let ttsLoaded=false, ttsAudio=null, ttsPreviewBusy=false;
 const ttsPresetIds=new Set(['58','65','70','80','90','98']);
@@ -113,7 +237,7 @@ $('ttsPreview').onclick=async()=>{
  }
  ttsPreviewBusy=true;$('ttsPreview').textContent='合成中…';
  try{
-  const res=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'preview',text:$('ttsSampleText').value,settings:collectTtsForm()})});
+  const res=await fetch(apiUrl('/api/tts'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'preview',text:$('ttsSampleText').value,settings:collectTtsForm()})});
   if(!res.ok){const j=await res.json();throw Error(j.error||'試聽失敗');}
   if(typeof Audio!=='undefined'&&typeof URL!=='undefined'){
    const blob=await res.blob();
@@ -166,7 +290,89 @@ $('wakeTest').onclick=()=>voice('wake');$('voiceStart').onclick=()=>voice('start
 for(const [btnId,cmd] of [['chatArmStop','stop'],['chatArmResume','resume'],['chatArmAbort','abort']]){$(btnId).onclick=async()=>{try{await api('/api/arm-control',{session_id:sid,command:cmd});$('error').textContent='';}catch(e){$('error').textContent=e.message;}};}
 $('form').onsubmit=async e=>{e.preventDefault();const raw=$('text').value.trim();const urgent=/^(?:stop|pause|resume|abort|(?:請)?(?:幫我)?(?:把|讓)?(?:機械)?(?:手臂)?(?:緊急停止|緊急暫停|先?暫停(?:一下|動作|搬運|任務|工作)?|先?停下來|先?停一下|停住|繼續(?:執行|搬運|動作|任務|工作)?|恢復(?:執行|搬運|動作|任務|工作)|續跑|放棄(?:目前|當前)?(?:任務|搬運|動作)?(?:並?放回(?:去|原位)?)?|(?:取消|中止)(?:目前|當前)?(?:任務|搬運|動作)(?:並?放回(?:去|原位)?)?|不要搬了(?:並)?放回(?:去|原位)?))[。！!.]*$/i.test(raw.replace(/\s+/g,''));if((busy&&!urgent)||(!urgent&&$('send').disabled))return;try{await api('/api/chat',{session_id:sid,text:raw,think:$('think').checked});$('text').value='';$('error').textContent='';if(!busy){busy=true;$('send').disabled=true;}}catch(e){$('error').textContent=e.message}};
 $('text').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('form').requestSubmit()}};
-function render(s){busy=s.busy;$('applyIdentity').disabled=busy;$('identityBypass').disabled=busy;$('bypassActor').disabled=busy;$('identityStatus').textContent=s.identity_source==='manual_override'?'目前：略過聲紋，使用 '+s.actor:s.identity_source==='speaker'?'目前：聲紋身分 · '+(s.speaker_observation?.user_id||'等待有效觀測'):'目前：手動身分 '+(s.actor||'未指定');if($('identityBypass').dataset.session!==s.session_id){$('identityBypass').checked=!!s.bypass_speaker_identity;$('identityBypass').dataset.session=s.session_id;}const v=s.voice||{active:false,phase:'off'};const keyword=v.wake_name||s.assistant_name||'Jarvis';$('wakeHelpName').textContent=keyword;const labels={off:'語音未啟動',loading_asr:'載入語音模型…',ready:'語音已就緒',wake_ready:'喚醒偵測已就緒',waiting_wake:'待機中，請叫 '+keyword,awakened:'已喚醒，請說話',speaking_final:v.interruptible?'正在回答（可叫 '+keyword+' 打斷）':'正在回答',interrupted:'已停止朗讀',interruption_reply:'怎麼了？',task_finished:'任務結束',idle_timeout:'閒置逾時，回到待機',notice:'正在播報提示',listening:'正在聽，請說話',recording:'收音中，停頓後送出',recognizing:'辨識語音中…',transcript:'已辨識',processing:'思考／查詢中…',speaking:'正在回答',progress_speech:'播報處理進度',empty:'等待下一句',error:'語音錯誤',other_session:'另一會話正在使用麥克風'};$('voicePhase').textContent=labels[v.phase]||v.phase;$('voiceStart').disabled=busy||v.active||v.phase==='other_session';$('voiceStop').disabled=!v.active;$('send').disabled=busy||v.active;$('new').disabled=busy||v.active;$('actor').disabled=busy||v.active;$('think').disabled=v.active;if(v.error)$('error').textContent=v.error;$('model').textContent=s.model;$('phase').textContent=s.phase;$('service').textContent=s.service_ready?'Inventory 已連線':'Inventory 離線';
+function renderVoiceBanner(v, keyword){
+ const b=$('voiceBanner'), title=$('voiceBannerTitle'), hint=$('voiceBannerHint'), tr=$('voiceLastTranscript');
+ const lastTxt=v.text||v.last_transcript||'';
+ tr.textContent=lastTxt?`📝 最新語音轉文字：「${lastTxt}」`:'📝 最新語音轉文字：（尚未收到語音辨識文字）';
+ const p=v.phase||'off';
+ if(!v.active&&p!=='error'){
+  b.className='voice-banner state-off';
+  title.textContent=p==='other_session'?'🟠 另一個對話分頁正在使用麥克風':'⚪ 語音對話未啟動';
+  hint.textContent=p==='other_session'?'請先在原分頁關閉麥克風後再於此處啟動。':'開始前可先點上方「🎙️ 測試麥克風（3 秒錄音回放）」確認聽得到自己的聲音，再點「啟用語音對話」。';
+  return;
+ }
+ if(p==='error'){
+  b.className='voice-banner state-error';
+  title.textContent='❌ 語音發生錯誤';
+  hint.textContent=v.error||'請檢查麥克風選項後重新啟動語音對話。';
+  return;
+ }
+ if(p==='loading_asr'||p==='ready'){
+  b.className='voice-banner state-loading';
+  title.textContent='⏳ 正在載入語音辨識模型（Qwen3-ASR）…';
+  hint.textContent='模型初始化中（首次約需數秒），載入完成後會播放語音提示，請稍候。';
+  return;
+ }
+ if(p==='notice'){
+  b.className='voice-banner state-speak';
+  title.textContent='🔊 正在播報系統提示…';
+  hint.textContent=(v.spoken_text||'提示播報中')+'（播報結束後立即切換至下一步）';
+  return;
+ }
+ if(p==='waiting_wake'||p==='idle_timeout'||p==='task_finished'){
+  b.className='voice-banner state-standby';
+  title.textContent=`🟡 待機中 — 請說喚醒詞「${keyword}」（或按上方「⏭️ 立即開始說話」）`;
+  hint.textContent=p==='idle_timeout'?'剛才超過閒置時間未說話已自動回到待機；請叫喚醒詞或直接點「⏭️ 立即開始說話（跳過喚醒）」。':
+   p==='task_finished'?'已結束上一輪語音任務並回到待機；需要時請再次喚醒或點「⏭️ 立即開始說話」。':
+   `不想喊喚醒詞可直接點上方「⏭️ 立即開始說話（跳過喚醒）」，或關閉後勾選「免喚醒詞直接連續對話」。`;
+  return;
+ }
+ if(p==='awakened'||p==='listening'||p==='empty'||p==='wake_ready'){
+  if(v.zero_signal){
+   b.className='voice-banner state-warn';
+   title.textContent='⚠️ 警告：目前所選麥克風收音全為 0（完全無訊號）！';
+   hint.textContent='系統沒有收到任何聲音！請按「關閉麥克風」，點「設回推薦預設（RDPSource）」並按「🎙️ 測試麥克風」確認後再開啟。';
+  }else{
+   b.className='voice-banner state-listen';
+   title.textContent='🟢 現在請直接說話！（麥克風正在聆聽中…）';
+   hint.textContent=p==='empty'?'剛才未偵測到超過門檻的說話音量，但系統仍在持續聆聽中！不需重新喚醒，請直接對麥克風開口說話，說完停頓達設定時間自動送出。':
+    '請直接說出你的問題或工作指令，說完停頓達設定時間就會自動轉成文字並交給模型回答。';
+  }
+  return;
+ }
+ if(p==='recording'){
+  b.className='voice-banner state-record';
+  title.textContent='🔴 已偵測到你的聲音 — 正在收音中…';
+  hint.textContent='請繼續把話說完；說完後停頓達設定時間就會自動結束收音並開始語音轉文字！';
+  return;
+ }
+ if(p==='recognizing'){
+  b.className='voice-banner state-asr';
+  title.textContent='🟣 語音轉文字辨識中（Qwen3-ASR）…';
+  hint.textContent='已收音完成！正在將你剛才說的話轉換為繁體中文…';
+  return;
+ }
+ if(p==='transcript'||p==='processing'||p==='progress_speech'){
+  b.className='voice-banner state-llm';
+  title.textContent=`🔵 已聽見：「${lastTxt||'…'}」— 模型思考與執行中…`;
+  hint.textContent='語音轉文字已完成，正在由 Qwen 模型查詢資料庫／執行任務並準備語音回覆…';
+  return;
+ }
+ if(p==='speaking_final'||p==='speaking'){
+  b.className='voice-banner state-speak';
+  title.textContent='🔊 正在語音回答中…';
+  hint.textContent=v.interruptible?`回答播報完畢後會自動變回「🟢 現在請直接說話！」讓你直接追問；也可喊「${keyword}」或點「⏹ 打斷朗讀並開始說話」插話。`:'正在播報回答，結束後將自動進入聆聽狀態。';
+  return;
+ }
+ if(p==='interrupted'||p==='interruption_reply'){
+  b.className='voice-banner state-standby';
+  title.textContent='🟠 已打斷朗讀 — 正在回應「怎麼了？」';
+  hint.textContent='提示音結束後會立即變成「🟢 現在請直接說話！」。';
+  return;
+ }
+}
+function render(s){busy=s.busy;$('applyIdentity').disabled=busy;$('identityBypass').disabled=busy;$('bypassActor').disabled=busy;$('identityStatus').textContent=s.identity_source==='manual_override'?'目前：略過聲紋，使用 '+s.actor:s.identity_source==='speaker'?'目前：聲紋身分 · '+(s.speaker_observation?.user_id||'等待有效觀測')+(s.speaker_observation?.delivery_location==='Place_L'?' · 方向 A→左交付區':s.speaker_observation?.delivery_location==='Place_R'?' · 方向 B→右交付區':''):'目前：手動身分 '+(s.actor||'未指定');if($('identityBypass').dataset.session!==s.session_id){$('identityBypass').checked=!!s.bypass_speaker_identity;$('identityBypass').dataset.session=s.session_id;}const v=s.voice||{active:false,phase:'off'};const keyword=v.wake_name||s.assistant_name||'Jarvis';$('wakeHelpName').textContent=keyword;const labels={off:'語音未啟動',loading_asr:'載入語音模型…',ready:'語音已就緒',wake_ready:'現在請說話',waiting_wake:'待機中，請叫 '+keyword,awakened:'現在請說話',speaking_final:v.interruptible?'正在回答（可叫 '+keyword+' 打斷）':'正在回答',interrupted:'已停止朗讀',interruption_reply:'怎麼了？',task_finished:'任務結束（待機）',idle_timeout:'閒置回待機',notice:'正在播報提示',listening:'現在請說話（聆聽中）',recording:'偵測到說話（收音中）',recognizing:'語音轉文字中…',transcript:'已轉成文字',processing:'模型思考中…',speaking:'正在回答',progress_speech:'播報處理進度',empty:'現在請說話（持續聆聽）',error:'語音錯誤',other_session:'另一會話正在使用麥克風'};$('voicePhase').textContent=labels[v.phase]||v.phase;$('voiceStart').disabled=busy||v.active||testingMic||v.phase==='other_session';$('voiceStop').disabled=!v.active;$('send').disabled=busy||v.active;$('new').disabled=busy||v.active;$('actor').disabled=busy||v.active;$('think').disabled=v.active;$('alwaysListen').disabled=v.active||v.phase==='other_session';if(v.error)$('error').textContent=v.error;$('model').textContent=s.model;$('phase').textContent=s.phase;$('service').textContent=s.service_ready?'Inventory 已連線':'Inventory 離線';
+renderVoiceBanner(v, keyword);
 const armOn=s.arm_enabled!==false,arm=s.arm||{};
 $('armBadge').textContent=!armOn?'手臂串聯：未開啟（預設關閉）':arm.online?`手臂已串聯 · ${arm.state||'IDLE'}${arm.held_object?' ('+arm.held_object+')':''}`:'手臂已串聯 · 等待手臂節點';
 $('armQuickBar').hidden=!armOn||!arm.online;
@@ -175,16 +381,28 @@ $('chatArmStop').disabled=!['BUSY','IDLE'].includes(arm.state);
 $('chatArmResume').disabled=arm.state!=='PAUSED';
 $('chatArmAbort').disabled=!(['PAUSED','BUSY'].includes(arm.state)||(arm.state==='IDLE'&&arm.held_object));
 if($('actor').dataset.session!==s.session_id||$('actor').value!==s.actor){$('actor').value=s.actor;$('actor').dataset.session=s.session_id;}
-$('wakeTest').disabled=!v.active||v.phase!=='waiting_wake';const d=v.diagnostics;
+const canInterruptSpeak=v.phase==='speaking_final'&&v.interruptible;
+const canSkipWake=['waiting_wake','idle_timeout','task_finished','wake_ready'].includes(v.phase);
+if(v.active)$('alwaysListen').checked=!!v.always_listen;
+const alreadyListening=['listening','recording','awakened','empty'].includes(v.phase);
+$('wakeTest').disabled=!v.active||(!canSkipWake&&!canInterruptSpeak);
+$('wakeTest').textContent=canInterruptSpeak?'⏹ 打斷朗讀並開始說話':alreadyListening?'🟢 已在聆聽中（請直接說話）':'⏭️ 立即開始說話（跳過喚醒）';
+const d=v.diagnostics;
 activeVoice=v.active||v.phase==='other_session';
-$('voiceMic').disabled=activeVoice;
-$('voiceMicScan').disabled=activeVoice||scanningMics;
+$('voiceMic').disabled=activeVoice||testingMic;
+$('voiceMicScan').disabled=activeVoice||scanningMics||testingMic;
+$('voiceMicTest').disabled=activeVoice||testingMic;
+$('voiceMicDefault').disabled=activeVoice||testingMic;
 if(v.active&&v.microphone_label)$('voiceMicStatus').textContent='正在使用 '+v.microphone_label;
 else if(!activeVoice&&$('voiceMicStatus').textContent.startsWith('正在使用'))$('voiceMicStatus').textContent='';
 renderSpeakerScores(s.speaker_diagnostics);
 if(s.voice&&s.voice.tts)applyTtsForm(s.voice.tts,false);
 $('wakeName').disabled=v.active||v.phase==='other_session';$('wakeThreshold').disabled=v.active||v.phase==='other_session';
+$('captureLevel').textContent=v.active&&d&&d.age_seconds<=3&&Number.isFinite(d.dbfs)?
+ '目前 '+d.dbfs+' dBFS · 收音門檻 '+(20*Math.log10(d.voice_rms_threshold||0.002)).toFixed(1)+' dBFS'+
+ (d.capture_settings?' · 句尾 '+d.capture_settings.pause_seconds+' 秒 · 起音 '+d.capture_settings.start_seconds+' 秒 · 上限 '+d.capture_settings.max_seconds+' 秒':' · 尚未開始收音'):'等待麥克風音量資料';
 if(d){$('micLevel').value=v.active?d.dbfs:-80;const stale=d.age_seconds>3;const enabled=v.active&&d.kws_enabled&&!stale;
+$('bannerMicText').textContent=v.active?`${d.dbfs} dBFS（門檻 ${(20*Math.log10(Math.max(d.voice_rms_threshold||0.002,1e-4))).toFixed(0)} dBFS）`:'已停止';
 $('wakeHealth').textContent=!v.active?'麥克風已停止（下方為上次數值）':stale?'音訊心跳逾時：請停止後重新啟用':enabled?'喚醒模型正在聆聽':'目前階段暫停喚醒偵測；依上方語音狀態繼續';
 $('wakeStats').textContent=`喚醒詞：${d.keyword}｜實際門檻：${d.wake_threshold}｜關鍵詞加權：${d.keyword_boost}
 來源：${d.source}｜心跳距今：${d.age_seconds} 秒
@@ -193,16 +411,18 @@ $('wakeStats').textContent=`喚醒詞：${d.keyword}｜實際門檻：${d.wake_t
 音框：${d.audio_frames}｜解碼步數：${d.decode_steps}
 命中次數：${d.hit_count}｜最後命中：${d.last_hit?new Date(d.last_hit*1000).toLocaleTimeString():'尚無'}
 上次命中 tokens：${d.last_tokens.join(' ')||'尚無'}`;
-}else{$('wakeHealth').textContent=v.active?'初始化中，等待第一筆音訊心跳':'尚未啟用麥克風';$('micLevel').value=-80;}
+}else{$('wakeHealth').textContent=v.active?'初始化中，等待第一筆音訊心跳':'尚未啟用麥克風';$('micLevel').value=-80;$('bannerMicText').textContent=v.active?'等待音訊串流…':'尚未啟用';}
 const current=s.turns.at(-1)?.turn_id;const queries=s.events.filter(e=>e.turn_id===current&&e.kind==='tool_end').length;$('evidence').textContent=current?'本輪工具回覆 '+queries+' 次'+(queries?'（可展開 tool_end 核對）':'；尚無本輪工具證據。'):'';
 const recentTurn=s.turns.at(-1);
 const profile=recentTurn?.speaker_context?.profile_id;
 const recentActor=recentTurn?.actor;
+const deliveryTarget=s.events.findLast(e=>e.turn_id===current&&e.kind==='delivery_direction')?.target_location;
 $('turnIdentity').textContent=!recentTurn?'':s.busy?'本輪身分處理中':
-  '最近一輪採用 '+(recentActor||'未確認身分')+(profile?'（profile：'+profile+'）':'');
+  '最近一輪採用 '+(recentActor||'未確認身分')+(profile?'（profile：'+profile+'）':'')+
+  (deliveryTarget?' · 聲源交付方向 '+(deliveryTarget==='Place_L'?'左':'右'):'');
 const key=JSON.stringify(s.turns);if(key!==lastTurns){lastTurns=key;const box=$('messages'),near=box.scrollHeight-box.scrollTop-box.clientHeight<90;box.replaceChildren();for(const t of s.turns){for(const [cls,txt] of [['user','你：'+t.user],['assistant',(t.assistant_name||s.assistant_name||'Jarvis')+'：'+(t.final||t.content||'…')],['error',t.error]]){if(!txt)continue;const el=document.createElement('div');el.className='bubble '+cls;el.textContent=txt;box.append(el)}}if(near)box.scrollTop=box.scrollHeight;$('thinking').textContent=s.turns.at(-1)?.thinking||'此輪尚無 thinking 輸出';}
 const ek=JSON.stringify(s.events);if(ek!==lastEvents){lastEvents=ek;const opened=new Set([...$('events').querySelectorAll('details[open]')].map(x=>x.dataset.seq));$('events').replaceChildren();for(const e of [...s.events].reverse()){const d=document.createElement('details');d.dataset.seq=e.seq;d.open=opened.has(String(e.seq));const title=document.createElement('summary');title.textContent=new Date(e.timestamp*1000).toLocaleTimeString()+' · '+e.kind+(e.api?' · '+e.api:'')+(e.duration_ms!==undefined?' · '+e.duration_ms+' ms':'');const p=document.createElement('pre');p.textContent=JSON.stringify(e,null,2);d.append(title,p);$('events').append(d)}}}
-async function poll(){try{if(!sid)await fresh();if(sid)render(await api('/api/state?session_id='+encodeURIComponent(sid)))}catch(e){$('error').textContent=e.message;$('phase').textContent='連線失敗'}finally{setTimeout(poll,350)}}poll();
+async function poll(){try{if(!sid)await fresh();if(sid)render(await api('/api/state?session_id='+encodeURIComponent(sid)))}catch(e){if(String(e.message||'').includes('會話不存在')){sid='';sessionStorage.removeItem('workbench-chat-session');}else{$('error').textContent=e.message;$('phase').textContent='連線失敗'}}finally{setTimeout(poll,350)}}poll();
 scanMics();
 loadTts();
 </script></html>
