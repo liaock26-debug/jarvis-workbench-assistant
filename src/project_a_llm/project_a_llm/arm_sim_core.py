@@ -40,13 +40,22 @@ def finite(value, low, high, name):
 
 
 def validate(data, control=False):
-    return validate_message(data, control=control)
+    # The twin accepts the additive "photo" command and ignores optional "hints".
+    return validate_message(data, control=control, allow_photo=True)
+
+
+# Taught photo pose above the desk (eye-in-hand camera looking down at Workbrench).
+PHOTO_POSE = [LOCATIONS[WORKTOP][0], LOCATIONS[WORKTOP][1], 0.48]
 
 
 class ArmSimulator:
-    def __init__(self, publish=None, clock=time.monotonic, wall=time.time):
+    def __init__(self, publish=None, clock=time.monotonic, wall=time.time, camera=None):
         self.clock, self.wall = clock, wall
         self.publish = publish or (lambda event: None)
+        # camera(request) -> dict, or a Future-like object with done()/result() (delivery in progress).
+        self.camera = camera or (lambda request: dict(delivered=False, reason="no simulated camera image"))
+        self.photo_job = None
+        self.photo_started = None
         self.boot_id = str(uuid.uuid4())
         self.seq = 0
         self.events = deque(maxlen=300)
@@ -93,6 +102,25 @@ class ArmSimulator:
                     "owner": row.get("owner", ""),
                     "home_location": row.get("home_location"),
                 }
+
+    def adopt_objects(self, objects_rows):
+        """Add database objects the world has never seen (e.g. items registered from a desk photo).
+
+        Known objects are never moved here, so a snapshot cannot teleport anything; reset_world
+        forgets adopted objects again.
+        """
+        added = []
+        for row in objects_rows or ():
+            if not isinstance(row, dict):
+                continue
+            oid, location = row.get("object_id"), row.get("location")
+            if (not isinstance(oid, str) or not oid.strip() or len(oid) > 128 or oid in self.objects
+                    or location not in LOCATIONS
+                    or (location in STORAGE_SLOTS and self._slot_occupant(location) is not None)):
+                continue
+            self.objects[oid] = location
+            added.append(oid)
+        return added
 
     def _slot_occupant(self, slot, exclude_obj=None):
         if slot not in STORAGE_SLOTS:
@@ -349,7 +377,7 @@ class ArmSimulator:
         for key in ("source_location", "target_location"):
             if key in data and data[key] not in LOCATIONS:
                 raise ProtocolError("UNKNOWN_LOCATION", data[key])
-        if cmd in ("pick", "handover", "store", "home") and self.held_object:
+        if cmd in ("pick", "handover", "store", "home", "photo") and self.held_object:
             raise ProtocolError("GRIPPER_OCCUPIED", "Place held object before this command")
         if cmd == "place" and self.held_object != obj:
             raise ProtocolError("NOT_HOLDING_OBJECT", "Requested object is not held")
@@ -387,6 +415,13 @@ class ArmSimulator:
             self.plan.append(("SCANNING_WORKTOP", v + m * 0.4, self._above(WORKTOP), {}))
         if cmd == "home":
             self.plan.append(("HOMING", m * 1.5, HOME, {}))
+        if cmd == "photo":
+            self.photo_job = None
+            self.plan.extend([
+                ("MOVING_TO_PHOTO_POSE", m, PHOTO_POSE, {}),
+                ("CAPTURING", max(0.3, v * 0.5), None, {}),
+                ("RETURNING_HOME", m, HOME, {}),
+            ])
 
         self.step_index = 0
         accepted = self.event("accepted", data["request_id"], command=cmd, request=dict(data), terminal=False)
@@ -446,6 +481,38 @@ class ArmSimulator:
         obj = step_ctx.get("object_id") or data.get("object_id")
         source = step_ctx.get("source_location") or data.get("source_location")
         dst = step_ctx.get("target_location") or data.get("target_location")
+
+        if phase == "CAPTURING":
+            if fault == "camera_timeout":
+                self.fail("CAMERA_TIMEOUT", "Simulated camera timed out at the photo pose")
+                return
+            if self.photo_job is None:
+                self.photo_started = self.clock()
+                try:
+                    self.photo_job = self.camera(dict(data))
+                except Exception as error:  # a broken hook must not wedge the state machine
+                    self.photo_job = dict(delivered=False, reason=str(error))
+            job = self.photo_job
+            if hasattr(job, "done"):
+                if not job.done() and self.clock() - self.photo_started < 5.0:
+                    return  # delivery to the chat node still in progress
+                try:
+                    info = job.result() if job.done() else dict(delivered=False, reason="image delivery timed out")
+                except Exception as error:
+                    info = dict(delivered=False, reason=str(error))
+            else:
+                info = job if isinstance(job, dict) else {}
+            self.photo_job = None
+            self.event(
+                "photo_captured",
+                rid,
+                location=WORKTOP,
+                delivered=bool(info.get("delivered")),
+                image_bytes=info.get("size"),
+                reason=info.get("reason"),
+                evidence=dict(method="simulated_camera", frame_id="workbench", position_m=PHOTO_POSE),
+                terminal=False,
+            )
 
         if phase == "SCANNING_WORKTOP":
             if fault == "camera_timeout":
@@ -697,6 +764,12 @@ class ArmSimulator:
                 error=self.error,
                 last_request=self.last_request,
                 objects=self.objects,
+                # Diagnostic: name/owner of objects that are not demo seeds (drawn as generic boxes).
+                object_info={
+                    oid: {key: (self.catalog.get(oid) or {}).get(key, oid if key == "name" else "")
+                          for key in ("name", "owner")}
+                    for oid in self.objects if oid not in DEMO_WORLD
+                },
                 unknown_worktop_objects=self.unknown_worktop_objects,
                 locations=LOCATIONS,
                 config=self.config,

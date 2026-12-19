@@ -1,0 +1,29 @@
+{
+  "name": "a_own_item",
+  "description": "員工A 拿自己的筆到桌面：手臂搬運、P01 到 Workbrench",
+  "steps": [
+    {
+      "say": "把我的筆拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          "arm_dispatch"
+        ],
+        "no_events": [
+          "permission_denied",
+          "identity_required"
+        ],
+        "objects": {
+          "P01": {
+            "location": "Workbrench",
+            "home_location": "A1"
+          }
+        },
+        "arm_objects": {
+          "P01": "Workbrench"
+        }
+      }
+    }
+  ],
+  "requires_llm": false
+}

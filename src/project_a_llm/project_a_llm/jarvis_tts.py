@@ -332,6 +332,11 @@ def clean_spoken_text(text: str, wake_name: str = "", introducing: bool = False)
         spoken = re.sub(r"jarvis|賈維斯|賈維思", "助理", spoken, flags=re.I)
         if wake_name:
             spoken = re.sub(re.escape(wake_name), "助理", spoken, flags=re.I)
+    # Location codes and tool/parameter names are for the system, not for listeners.
+    for code, said in (("Workbrench", "桌面"), ("Place_L", "左交付區"), ("Place_R", "右交付區")):
+        spoken = re.sub(rf"[`「]?(?<![A-Za-z0-9_]){code}(?![A-Za-z0-9_])[`」]?", said, spoken, flags=re.I)
+    spoken = re.sub(r"[`「]?(?<![A-Za-z0-9_])(?:workbench_action|robot_control|permission_reply|presence_update|inventory)(?![A-Za-z0-9_])[`」]?\s*(?:工具)?",
+                    "", spoken, flags=re.I)
     spoken = re.sub(r"[*#`]", "", spoken)
     return re.sub(r"\s+", " ", spoken).strip()
 

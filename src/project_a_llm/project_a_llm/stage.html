@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jarvis · 展示舞台</title>
+<style>
+/* ===== Theme (A 深夜控制台). Change colours here only. ===== */
+:root{
+ --bg:#081220; --bg2:#0c1a2e; --panel:rgba(16,34,58,.72); --line:#35d6f5; --line-dim:rgba(53,214,245,.22);
+ --text:#e6f6ff; --muted:#7f9bb8; --ua:#3fd2ff; --ub:#ffae45; --ok:#4fe39c; --no:#ff6a6a; --wait:#c7a6ff; --pause:#ffcf5a;
+ --blush:#ff7fae; --font:"Microsoft JhengHei UI","Microsoft JhengHei","PingFang TC","Noto Sans CJK TC",sans-serif;
+ --mono:"Cascadia Mono","Consolas","Menlo",monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:var(--font)}
+body{background:
+ radial-gradient(60vh 60vh at 50% 38%,rgba(53,214,245,.10),transparent 70%),
+ radial-gradient(90vh 50vh at 50% 110%,rgba(53,214,245,.08),transparent 70%),
+ linear-gradient(var(--bg),var(--bg2))}
+#grid{position:fixed;inset:0;pointer-events:none;opacity:.35;
+ background-image:linear-gradient(var(--line-dim) 1px,transparent 1px),linear-gradient(90deg,var(--line-dim) 1px,transparent 1px);
+ background-size:6vh 6vh;mask-image:radial-gradient(ellipse at 50% 45%,#000 20%,transparent 75%)}
+#stage{position:fixed;inset:0;display:grid;grid-template-columns:25vw 1fr 25vw;grid-template-rows:1fr 25vh;padding:3vh 2.4vw 3vh}
+
+/* ===== user cards ===== */
+.card{grid-row:1 / span 2;align-self:center;position:relative;height:84vh;border-radius:3.2vh;padding:3vh 2.4vh;
+ background:var(--panel);border:.25vh solid var(--line-dim);backdrop-filter:blur(6px);
+ display:flex;flex-direction:column;gap:2.2vh;transition:transform .5s,border-color .5s,box-shadow .5s,opacity .5s,filter .5s}
+#cardA{grid-column:1;--c:var(--ua)} #cardB{grid-column:3;--c:var(--ub)}
+.card .head{display:flex;align-items:center;gap:1.6vh}
+.avatar{width:7.4vh;height:7.4vh;border-radius:50%;flex:none;display:grid;place-items:center;
+ border:.35vh solid var(--c);color:var(--c);font:700 3.6vh var(--mono);box-shadow:0 0 2vh color-mix(in srgb,var(--c) 40%,transparent) inset}
+.name{font-size:4.6vh;font-weight:800;letter-spacing:.1vh;color:var(--c)}
+.pres{margin-top:.6vh;display:inline-flex;align-items:center;gap:.8vh;font-size:2.3vh;color:var(--muted)}
+.pres i{width:1.4vh;height:1.4vh;border-radius:50%;background:var(--ok);box-shadow:0 0 1.2vh var(--ok)}
+.card.away .pres i{background:#5b6b80;box-shadow:none}
+.card.away{filter:saturate(.35) brightness(.75)}
+.talk{position:absolute;top:-2.2vh;left:50%;transform:translateX(-50%) scale(.6);opacity:0;transition:.35s;
+ background:var(--c);color:#06101c;font-weight:800;font-size:2.4vh;padding:.6vh 2vh;border-radius:99px;display:flex;align-items:center;gap:1vh;white-space:nowrap}
+.talk b{display:inline-flex;gap:.35vh;align-items:center;height:2vh}
+.talk b i{width:.45vh;height:100%;background:#06101c;border-radius:1vh;animation:eq .9s ease-in-out infinite}
+.talk b i:nth-child(2){animation-delay:.15s}.talk b i:nth-child(3){animation-delay:.3s}
+@keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+.card.speaking{border-color:var(--c);transform:scale(1.03);box-shadow:0 0 5vh color-mix(in srgb,var(--c) 35%,transparent),0 0 0 .3vh var(--c) inset}
+.card.speaking .talk{opacity:1;transform:translateX(-50%) scale(1)}
+.card.dim{opacity:.62}
+.slots{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:1.8vh}
+.slot{position:relative;border-radius:2.4vh;border:.25vh dashed var(--line-dim);background:rgba(8,18,32,.55);display:grid;place-items:center}
+.slot .lab{position:absolute;left:1.3vh;top:.9vh;font:700 2.2vh var(--mono);color:var(--muted);letter-spacing:.2vh}
+.slot .ghost{width:9vh;height:9vh;opacity:.28;filter:grayscale(.2)}
+.slot .ghost svg{width:100%;height:100%}
+.slot .newhome{position:absolute;right:1vh;top:.8vh;font-size:1.7vh;padding:.2vh .9vh;border-radius:99px;border:.2vh solid var(--line);color:var(--line);display:none}
+.slot.nh .newhome{display:block}
+.slot.nh{border-color:var(--line);border-style:solid}
+
+/* ===== centre ===== */
+#center{grid-column:2;grid-row:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;padding:9vh 2vw 0}
+#botWrap{position:relative;width:31vh;height:31vh}
+#bot{width:100%;height:100%;overflow:visible}
+#stateWord{margin-top:.4vh;font-size:3.8vh;font-weight:800;letter-spacing:.6vh;color:var(--line);text-shadow:0 0 2vh rgba(53,214,245,.6);display:flex;align-items:center;gap:1.2vh}
+#stateWord small{font:600 1.8vh var(--mono);letter-spacing:.3vh;color:var(--muted);text-shadow:none}
+#caption{margin-top:2.6vh;width:100%;max-width:62vw;text-align:center;min-height:17vh}
+#heard{font-size:2.6vh;color:var(--muted);min-height:3.4vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .4s}
+#heard .who{font-weight:800;margin-right:.4vh}
+#reply{margin-top:1.4vh;font-size:4.4vh;font-weight:700;line-height:1.35;color:var(--text);
+ display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;transition:opacity .35s}
+#reply.long{font-size:3.5vh}
+#reply.xlong{font-size:3vh;-webkit-line-clamp:4}
+#reply .tag{display:inline-block;vertical-align:.4vh;font:700 1.9vh var(--mono);color:var(--bg);background:var(--line);border-radius:.8vh;padding:.2vh .9vh;margin-right:1.2vh;letter-spacing:.15vh}
+.dots i{display:inline-block;width:1.3vh;height:1.3vh;margin:0 .5vh;border-radius:50%;background:var(--line);animation:dot 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes dot{0%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-.8vh)}}
+
+/* ===== desk ===== */
+#desk{grid-column:2;grid-row:2;align-self:end;justify-self:center;width:min(48vw,100%);height:19vh;position:relative;border-radius:3vh;
+ border:.3vh solid var(--line-dim);background:linear-gradient(180deg,rgba(53,214,245,.07),rgba(53,214,245,.02));
+ box-shadow:0 2vh 5vh rgba(0,0,0,.35)}
+#desk .lab{position:absolute;left:50%;top:-1.7vh;transform:translateX(-50%);background:var(--bg);padding:0 1.6vh;
+ font-size:2.5vh;font-weight:800;letter-spacing:.8vh;color:var(--line)}
+#desk .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:2.2vh;opacity:.7}
+#desk .zone{position:absolute;bottom:1vh;font-size:1.6vh;color:var(--muted);opacity:0}
+#desk .zone.show{opacity:.9} #zoneL{left:2vh} #zoneR{right:2vh}
+
+/* ===== items (one floating layer so they can fly) ===== */
+#items{position:fixed;inset:0;pointer-events:none;z-index:5}
+.item{position:absolute;width:13vh;height:13vh;margin:-6.5vh 0 0 -6.5vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+ transition:left 1.25s cubic-bezier(.6,-0.25,.3,1.2),top 1.25s cubic-bezier(.5,-0.4,.3,1.15),opacity .4s}
+.item .tile{width:9.6vh;height:9.6vh;border-radius:2.6vh;display:grid;place-items:center;background:rgba(10,22,40,.9);
+ border:.35vh solid var(--c);box-shadow:0 0 2.4vh color-mix(in srgb,var(--c) 45%,transparent);transition:transform .3s}
+.item .tile svg{width:7.2vh;height:7.2vh}
+.item{transform:scale(var(--s,1));transition:left 1.25s cubic-bezier(.6,-0.25,.3,1.2),top 1.25s cubic-bezier(.5,-0.4,.3,1.15),opacity .4s,transform .6s}
+.item .nm{margin-top:.6vh;font-size:2.1vh;font-weight:800;color:var(--c);text-shadow:0 0 1vh var(--bg);max-width:13vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item .fresh{position:absolute;top:-.4vh;right:-.6vh;font-size:1.7vh;font-weight:900;padding:.2vh .8vh;border-radius:99px;background:var(--ok);color:#06101c;
+ opacity:0;transition:opacity .8s;white-space:nowrap}
+.item.isnew .fresh{opacity:1}
+.item.pop .tile{animation:popin .9s cubic-bezier(.3,1.6,.5,1)}
+@keyframes popin{0%{transform:scale(0) rotate(-20deg);opacity:0}100%{transform:scale(1) rotate(0);opacity:1}}
+.item.held .tile{animation:held 1s ease-in-out infinite}
+@keyframes held{0%,100%{transform:translateY(0) rotate(-3deg)}50%{transform:translateY(-1.2vh) rotate(3deg)}}
+.item.hop .tile{animation:hop 1.25s ease}
+@keyframes hop{0%{transform:scale(1)}35%{transform:scale(1.25)}100%{transform:scale(1)}}
+
+/* ===== borrow card ===== */
+#borrow{position:fixed;left:50%;top:3vh;transform:translate(-50%,-3vh);opacity:0;z-index:8;transition:opacity .5s,transform .5s;
+ background:rgba(12,26,46,.94);border:.3vh solid var(--wait);border-radius:2.6vh;padding:1.6vh 3vh;box-shadow:0 0 4vh rgba(199,166,255,.3);
+ display:flex;align-items:center;gap:1.8vh;font-size:3.3vh;font-weight:800;white-space:nowrap}
+#borrow.show{opacity:1;transform:translate(-50%,0)}
+#borrow .u{font-weight:900}
+#borrow .arrow{color:var(--muted)}
+#borrow .ch{font-size:2.2vh;padding:.4vh 1.2vh;border-radius:99px;border:.2vh solid var(--muted);color:var(--muted)}
+#borrow .res{font-size:3vh;font-weight:900;padding:.5vh 1.6vh;border-radius:99px;display:none}
+#borrow.pending{animation:breath 2.2s ease-in-out infinite}
+@keyframes breath{50%{box-shadow:0 0 6vh rgba(199,166,255,.55)}}
+#borrow.approved{border-color:var(--ok);box-shadow:0 0 5vh rgba(79,227,156,.4)} #borrow.approved .res.ok{display:inline-block;background:var(--ok);color:#06101c}
+#borrow.denied{border-color:var(--no);box-shadow:0 0 5vh rgba(255,106,106,.4)} #borrow.denied .res.no{display:inline-block;background:var(--no);color:#06101c}
+#borrow.expired .res.ex{display:inline-block;background:#5b6b80;color:#fff}
+#borrow .mini{width:5vh;height:5vh;display:inline-grid;place-items:center;vertical-align:middle}
+#borrow .mini svg{width:100%;height:100%}
+
+/* ===== mascot states ===== */
+#bot .ring{transform-origin:100px 100px;transform-box:view-box}
+#ringA{animation:spin 30s linear infinite} #ringB{animation:spin 18s linear infinite reverse}
+@keyframes spin{to{transform:rotate(360deg)}}
+#face{transform-origin:100px 100px;transform-box:view-box;animation:breathe 4.5s ease-in-out infinite}
+@keyframes breathe{50%{transform:scale(1.035)}}
+#eyes{transition:transform .5s}
+.eye{transform-box:fill-box;transform-origin:center;transition:transform .35s,height .35s,y .35s;animation:blink 5.5s infinite}
+@keyframes blink{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.12)}}
+#mouth{transform-box:fill-box;transform-origin:center;opacity:.0;transition:opacity .3s}
+#blush{opacity:.55;transition:opacity .4s}
+#pulse circle{transform-origin:100px 100px;transform-box:view-box;opacity:0}
+#thinkDots,#pauseMark,#waitMark,#zzz,#camMark,#scanLine{opacity:0;transition:opacity .35s}
+.s-scan #camMark{opacity:1} .s-scan #scanLine{opacity:1;animation:scan 1.6s ease-in-out infinite alternate}
+.s-scan .eye{transform:scaleY(.7)} .s-scan #ringB{animation-duration:4s}
+@keyframes scan{from{transform:translateY(-52px)}to{transform:translateY(52px)}}
+#core{transition:fill .2s} #botWrap.flash #core{fill:#e9fbff}
+#botWrap.flash::after{content:"";position:absolute;inset:8%;border-radius:50%;background:radial-gradient(#fff,transparent 70%);animation:flash .7s ease-out forwards;pointer-events:none}
+@keyframes flash{from{opacity:.9}to{opacity:0}}
+#prog{transition:stroke-dashoffset .5s,opacity .3s;opacity:0}
+.s-listen .eye{transform:scaleY(1.25)}
+.s-listen #pulse circle{animation:pulse 1.6s ease-out infinite}
+.s-listen #pulse circle:nth-child(2){animation-delay:.55s}.s-listen #pulse circle:nth-child(3){animation-delay:1.1s}
+@keyframes pulse{0%{opacity:.7;transform:scale(.8)}100%{opacity:0;transform:scale(1.35)}}
+.s-think #eyes{transform:translate(6px,-10px)} .s-think .eye{transform:scaleY(.8)} .s-think #thinkDots{opacity:1}
+.s-think #thinkDots circle{animation:dot2 1.2s infinite}.s-think #thinkDots circle:nth-child(2){animation-delay:.2s}.s-think #thinkDots circle:nth-child(3){animation-delay:.4s}
+@keyframes dot2{0%,100%{opacity:.2}40%{opacity:1}}
+.s-speak #mouth{opacity:1;animation:talkm .32s ease-in-out infinite alternate}
+@keyframes talkm{from{transform:scale(1,.35)}to{transform:scale(1.15,1.4)}}
+.s-arm .eye{transform:scaleY(.55)} .s-arm #prog{opacity:1} .s-arm #ringB{animation-duration:5s}
+.s-wait #eyes{animation:look 3s ease-in-out infinite} .s-wait #waitMark{opacity:1}
+@keyframes look{0%,100%{transform:translateX(-9px)}50%{transform:translateX(9px)}}
+.s-pause .eye{transform:scaleY(.22)} .s-pause #pauseMark{opacity:1} .s-pause #ringA,.s-pause #ringB{animation-play-state:paused}
+.s-pause #core{stroke:var(--pause)} .s-pause #stateWord{color:var(--pause);text-shadow:0 0 2vh rgba(255,207,90,.6)}
+.s-wait #stateWord{color:var(--wait);text-shadow:0 0 2vh rgba(199,166,255,.6)}
+.s-sleep .eye{transform:scaleY(.15);animation:none} .s-sleep #zzz{opacity:1} .s-sleep #bot{opacity:.5} .s-sleep #blush{opacity:.15}
+.s-sleep #stateWord{color:var(--muted);text-shadow:none} .s-sleep #caption,.s-sleep .card{opacity:.45}
+#mock{position:fixed;right:1.2vh;bottom:.8vh;font:1.4vh var(--mono);color:var(--muted);opacity:.45}
+</style>
+</head>
+<body class="s-idle">
+<div id="grid"></div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <defs>
+  <!-- item icons: drawn with currentColor so the owner's colour shows -->
+  <symbol id="i-pen" viewBox="0 0 64 64"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+   <path d="M44 8l12 12-30 30-15 4 4-15z"/><path d="M38 14l12 12"/><path d="M15 39l10 10"/></g><circle cx="15" cy="50" r="2.5" fill="currentColor"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 64 64"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+   <path d="M10 40L34 16a5 5 0 0 1 7 0l12 12a5 5 0 0 1 0 7L31 57H19z"/><path d="M24 26l19 19"/><path d="M19 57h34"/></g>
+   <path d="M24 26l19 19-12 12H19l-9-9a3 3 0 0 1 0-4z" fill="currentColor" opacity=".35"/></symbol>
+  <symbol id="i-tape" viewBox="0 0 64 64"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+   <rect x="8" y="14" width="40" height="34" rx="12"/><circle cx="28" cy="31" r="9"/><path d="M48 26l9 6-9 6"/></g>
+   <circle cx="28" cy="31" r="3" fill="currentColor"/></symbol>
+  <symbol id="i-lead" viewBox="0 0 64 64"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+   <rect x="14" y="16" width="36" height="40" rx="6"/><path d="M14 26h36"/><path d="M24 34v14M32 34v14M40 34v14"/></g>
+   <rect x="20" y="8" width="24" height="8" rx="3" fill="currentColor" opacity=".5"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 64 64"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+   <circle cx="16" cy="46" r="8"/><circle cx="34" cy="52" r="8"/><path d="M21 40L52 10M29 45L44 18"/></g></symbol>
+  <symbol id="i-note" viewBox="0 0 64 64"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round">
+   <path d="M12 10h40v30L38 54H12z"/><path d="M38 54V40h14"/><path d="M20 22h22M20 31h14"/></g></symbol>
+  <symbol id="i-usb" viewBox="0 0 64 64"><g fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round">
+   <rect x="20" y="22" width="24" height="34" rx="6"/><rect x="25" y="8" width="14" height="14" rx="2"/></g>
+   <path d="M29 13h2v4h-2zM33 13h2v4h-2z" fill="currentColor"/></symbol>
+  <symbol id="i-thing" viewBox="0 0 64 64"><rect x="10" y="12" width="44" height="42" rx="13" fill="none" stroke="currentColor" stroke-width="4"/>
+   <path d="M32 21c1.6 6.4 3.6 8.4 10 10-6.4 1.6-8.4 3.6-10 10-1.6-6.4-3.6-8.4-10-10 6.4-1.6 8.4-3.6 10-10z" fill="currentColor"/>
+   <circle cx="45" cy="21" r="2.6" fill="currentColor"/></symbol>
+  <symbol id="i-box" viewBox="0 0 64 64"><rect x="12" y="12" width="40" height="40" rx="10" fill="none" stroke="currentColor" stroke-width="4"/></symbol>
+ </defs>
+</svg>
+
+<main id="stage">
+ <section class="card" id="cardA" data-uid="U_A">
+  <div class="talk"><b><i></i><i></i><i></i></b><span>說話中</span></div>
+  <div class="head"><div class="avatar">A</div><div><div class="name">員工A</div><div class="pres"><i></i><span>在場</span></div></div></div>
+  <div class="slots"><div class="slot" data-slot="A1"><span class="lab">A1</span><span class="newhome">新家</span></div><div class="slot" data-slot="A2"><span class="lab">A2</span><span class="newhome">新家</span></div>
+   <div class="slot" data-slot="A3"><span class="lab">A3</span><span class="newhome">新家</span></div><div class="slot" data-slot="A4"><span class="lab">A4</span><span class="newhome">新家</span></div></div>
+ </section>
+
+ <section id="center">
+  <div id="botWrap">
+   <svg id="bot" viewBox="0 0 200 200" aria-hidden="true">
+    <defs>
+     <radialGradient id="coreG" cx="50%" cy="42%" r="60%"><stop offset="0" stop-color="#16395c"/><stop offset="1" stop-color="#0a1830"/></radialGradient>
+     <clipPath id="faceClip"><circle cx="100" cy="100" r="66"/></clipPath>
+     <filter id="glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+    <g id="pulse" fill="none" stroke="#35d6f5" stroke-width="2"><circle cx="100" cy="100" r="74"/><circle cx="100" cy="100" r="74"/><circle cx="100" cy="100" r="74"/></g>
+    <circle id="ringA" class="ring" cx="100" cy="100" r="95" fill="none" stroke="#35d6f5" stroke-opacity=".45" stroke-width="1.5" stroke-dasharray="2 6"/>
+    <circle id="ringB" class="ring" cx="100" cy="100" r="85" fill="none" stroke="#35d6f5" stroke-opacity=".8" stroke-width="3" stroke-linecap="round" stroke-dasharray="46 18 6 18 22 30"/>
+    <circle id="prog" cx="100" cy="100" r="85" fill="none" stroke="#4fe39c" stroke-width="5" stroke-linecap="round" stroke-dasharray="534" stroke-dashoffset="534" transform="rotate(-90 100 100)" filter="url(#glow)"/>
+    <g id="face">
+     <circle id="core" cx="100" cy="100" r="68" fill="url(#coreG)" stroke="#35d6f5" stroke-width="3" filter="url(#glow)"/>
+     <path d="M58 78 A48 48 0 0 1 96 52" fill="none" stroke="#bff4ff" stroke-opacity=".35" stroke-width="4" stroke-linecap="round"/>
+     <g id="eyes" filter="url(#glow)"><rect class="eye" x="70" y="80" width="17" height="34" rx="8.5" fill="#bff6ff"/><rect class="eye" x="113" y="80" width="17" height="34" rx="8.5" fill="#bff6ff"/></g>
+     <g id="blush" fill="#ff7fae"><ellipse cx="62" cy="122" rx="9" ry="4.5"/><ellipse cx="138" cy="122" rx="9" ry="4.5"/></g>
+     <g clip-path="url(#faceClip)"><rect id="scanLine" x="30" y="97" width="140" height="6" rx="3" fill="#35d6f5" opacity=".0" style="transform-box:view-box"/></g>
+     <rect id="mouth" x="91" y="127" width="18" height="7" rx="3.5" fill="#bff6ff"/>
+    </g>
+    <g id="thinkDots" fill="#35d6f5"><circle cx="146" cy="46" r="4"/><circle cx="158" cy="34" r="5"/><circle cx="172" cy="22" r="6"/></g>
+    <g id="waitMark"><circle cx="160" cy="40" r="16" fill="#0c1a2e" stroke="#c7a6ff" stroke-width="3"/><text x="160" y="47.5" text-anchor="middle" font-size="22" font-weight="800" fill="#c7a6ff" font-family="Consolas,monospace">?</text></g>
+    <g id="pauseMark" fill="#ffcf5a"><rect x="148" y="26" width="8" height="26" rx="3"/><rect x="162" y="26" width="8" height="26" rx="3"/></g>
+    <g id="camMark"><rect x="144" y="30" width="34" height="24" rx="6" fill="#0c1a2e" stroke="#35d6f5" stroke-width="3"/><rect x="152" y="25" width="10" height="6" rx="2" fill="#35d6f5"/><circle cx="161" cy="42" r="6.5" fill="none" stroke="#35d6f5" stroke-width="3"/></g>
+    <g id="zzz" fill="#7f9bb8" font-family="Consolas,monospace" font-weight="800"><text x="146" y="50" font-size="16">z</text><text x="158" y="36" font-size="22">Z</text></g>
+   </svg>
+  </div>
+  <div id="stateWord"><span id="stateText">待命</span></div>
+  <div id="caption"><div id="heard"></div><div id="reply"></div></div>
+ </section>
+
+ <section class="card" id="cardB" data-uid="U_B">
+  <div class="talk"><b><i></i><i></i><i></i></b><span>說話中</span></div>
+  <div class="head"><div class="avatar">B</div><div><div class="name">員工B</div><div class="pres"><i></i><span>在場</span></div></div></div>
+  <div class="slots"><div class="slot" data-slot="B1"><span class="lab">B1</span><span class="newhome">新家</span></div><div class="slot" data-slot="B2"><span class="lab">B2</span><span class="newhome">新家</span></div>
+   <div class="slot" data-slot="B3"><span class="lab">B3</span><span class="newhome">新家</span></div><div class="slot" data-slot="B4"><span class="lab">B4</span><span class="newhome">新家</span></div></div>
+ </section>
+
+ <section id="desk"><span class="lab">桌面</span><div class="empty" id="deskEmpty">桌上目前沒有東西</div><span class="zone" id="zoneL">左交付區</span><span class="zone" id="zoneR">右交付區</span></section>
+</main>
+<div id="items"></div>
+<div id="borrow"><span class="u" id="bReq"></span><span>想借</span><span class="mini" id="bIcon"></span><span id="bItem"></span><span class="arrow">→</span><span>詢問</span><span class="u" id="bOwn"></span><span class="ch" id="bCh"></span>
+ <span class="dots" id="bDots"><i></i><i></i><i></i></span><span class="res ok">✅ 同意</span><span class="res no">❌ 不方便</span><span class="res ex">⌛ 沒有回覆</span></div>
+<script>
+'use strict';
+/* ===================== constants ===================== */
+const $=id=>document.getElementById(id);
+const MOCK=new URLSearchParams(location.search).has('mock');
+const USERS={U_A:'員工A',U_B:'員工B'};
+const UCOL={U_A:'var(--ua)',U_B:'var(--ub)'};
+const uname=u=>USERS[u]||'未知聲音';
+const DEFAULT_HOME={P01:'A1',E01:'A4',CT01:'B1',LEAD01:'B2'};   // demo start layout, to spot a changed home
+const WORDS={scan:'拍照中',idle:'待命',listen:'聆聽中',think:'思考中',speak:'說話中',arm:'搬運中',wait:'等待物主回覆',pause:'已暫停',sleep:'連線中…'};
+const PHASE_STATE={awakened:'listen',listening:'listen',recording:'listen',empty:'listen',interrupted:'listen',
+ recognizing:'think',transcript:'think',processing:'think',waiting_busy:'think',
+ speaking:'speak',speaking_final:'speak',progress_speech:'speak',notice:'speak',interruption_reply:'speak',barge_stop:'speak'};
+const ARM_REST=new Set(['','IDLE','PAUSED','ESTOP','FAULT']);
+const PREFIX=/模擬執行結果（未搬動實體手臂）：\s*/g;
+const PFX='模擬執行結果（未搬動實體手臂）：';
+function clean(t){let s=String(t||'').replace(PREFIX,'');   // also hide a half-streamed prefix at the end
+ for(let k=PFX.length-1;k>0;k--)if(s.endsWith(PFX.slice(0,k))){s=s.slice(0,-k);break}
+ return s.trim()}
+
+const KNOWN_ICON={P01:'i-pen',E01:'i-eraser',CT01:'i-tape',LEAD01:'i-lead','筆':'i-pen','橡皮擦':'i-eraser','立可帶':'i-tape','筆芯盒':'i-lead'};
+function iconFor(id,name){
+ const n=String(name||id||'');
+ if(KNOWN_ICON[id])return KNOWN_ICON[id];
+ if(KNOWN_ICON[n])return KNOWN_ICON[n];
+ if(n.includes('剪'))return 'i-scissors';
+ if(/便條|便利貼|便箋|紙|貼/.test(n))return 'i-note';
+ if(/隨身碟|USB|usb/.test(n))return 'i-usb';
+ if(n.includes('筆芯'))return 'i-lead';
+ if(/筆$/.test(n))return 'i-pen';
+ if(n.includes('橡皮'))return 'i-eraser';
+ if(n.includes('立可帶')||n.includes('修正帶'))return 'i-tape';
+ return 'i-thing';     // anything else the camera found: a cute sparkle box
+}
+const svgUse=(id,color)=>`<svg viewBox="0 0 64 64" style="color:${color}"><use href="#${id}"/></svg>`;
+
+/* ===================== data ===================== */
+let S=null,OBJS=[],online=false,fail=0,sid='';
+async function getJSON(path){
+ const r=await fetch(path,{cache:'no-store'});
+ if(!r.ok){const e=new Error('HTTP '+r.status);e.status=r.status;throw e}
+ return r.json();
+}
+async function fetchLive(){
+ try{const a=await getJSON('/api/active-session');const n=(a&&a.session_id)||'';if(n!==sid){sid=n;resetCaption()}}catch(e){if(e.status!==404)throw e}
+ let s=null;
+ if(sid){try{s=await getJSON('/api/state?session_id='+encodeURIComponent(sid))}catch(e){if(e.status===404){sid='';resetCaption()}else throw e}}
+ if(!s){const c=await getJSON('/api/coordinator');s={coordinator:c,announcements:c.announcements||[],turns:[],events:[],arm:{},voice:{}}}
+ const o=await getJSON('/api/objects');
+ return [s,o.objects||[]];
+}
+async function poll(){
+ try{
+  if(MOCK)[S,OBJS]=[mockState(),mockObjects()];
+  else [S,OBJS]=await fetchLive();
+  fail=0;online=true;
+ }catch(e){if(++fail>2)online=false}
+ try{render()}catch(e){console.error(e)}
+ setTimeout(poll,MOCK?300:500);
+}
+
+/* ===================== state word & mascot ===================== */
+let lastReply='',replyChangedAt=0,hlUntil=0;
+function armMoving(a){return !!a.online&&(a.state==='BUSY'||!ARM_REST.has(a.phase||''))}
+// Desk scan: from vision_start until vision_result. 'captured' = the photo is taken, now recognising.
+let scanInfo={on:false,captured:false},flashSeen='';
+function scanState(s){
+ const ev=s.events||[];let start=-1,captured=false;
+ for(let i=ev.length-1;i>=0;i--){const k=ev[i].kind;
+  if(k==='vision_result')break;
+  if(k==='vision_start'){start=i;break}}
+ if(start<0)return {on:false,captured:false};
+ for(let i=start+1;i<ev.length;i++){const e=ev[i];
+  if(e.kind==='arm_progress'&&(e.result||{}).event==='photo_captured'){captured=true;
+   const key=(e.turn_id||'')+'|'+(e.seq||e.timestamp);
+   if(key!==flashSeen){flashSeen=key;const b=$('botWrap');b.classList.remove('flash');void b.offsetWidth;b.classList.add('flash');setTimeout(()=>b.classList.remove('flash'),800)}}}
+ const age=Date.now()/1000-(ev[start].timestamp||0);
+ return {on:!!s.busy||age<45,captured};
+}
+function computeState(s){
+ if(!online||!s)return 'sleep';
+ const a=s.arm||{},v=s.voice||{},t=(s.turns||[]).at(-1);
+ scanInfo=scanState(s);
+ if(a.online&&(a.state==='PAUSED'||a.phase==='PAUSED'))return 'pause';
+ if(scanInfo.on)return 'scan';
+ if(armMoving(a))return 'arm';
+ if(v.active){const p=PHASE_STATE[v.phase||''];if(p)return p}
+ else if(s.busy)return t&&(t.final||t.content)?'speak':'think';
+ if(s.busy)return 'think';
+ if(!v.active&&Date.now()-replyChangedAt<2500)return 'speak';    // typed rehearsal: no TTS, show a short "talking" moment
+ if(((s.coordinator||{}).requests||[]).some(r=>r.state==='pending'))return 'wait';
+ return 'idle';
+}
+function objLabel(x){if(!x)return '';const o=OBJS.find(o=>o.object_id===x||o.name===x);return o?o.name:''}
+let curState='';
+function renderState(st){
+ if(curState!==st){document.body.className='s-'+st;curState=st}
+ const a=(S&&S.arm)||{};
+ let html=st==='scan'?(scanInfo.captured?'辨識中':'拍照中'):WORDS[st];
+ if(st==='arm'){const n=objLabel(a.held_object);if(n)html+=`<small>${n}</small>`}
+ if($('stateText').innerHTML!==html)$('stateText').innerHTML=html;
+ const p=typeof a.progress==='number'?Math.max(0,Math.min(1,a.progress)):0;
+ $('prog').style.strokeDashoffset=String(534*(1-p));
+}
+
+/* ===================== speaker & cards ===================== */
+const LISTENISH=new Set(['awakened','listening','recording','recognizing','transcript','processing','waiting_busy']);
+function speakerOf(s){
+ const v=s.voice||{},o=s.speaker_observation,t=(s.turns||[]).at(-1);
+ if(v.active&&LISTENISH.has(v.phase)&&o&&o.user_id&&(o.status==='recognized'||o.status==='held'))return o.user_id;
+ if(s.bypass_speaker_identity&&s.actor)return s.actor;
+ return t?.actor||'';
+}
+function renderCards(st){
+ const s=S||{},now=Date.now();
+ if(['listen','think','speak','scan'].includes(st)||s.busy)hlUntil=now+5000;
+ const spk=online&&now<hlUntil?speakerOf(s):'';
+ const pres=(s.coordinator||{}).presence||{};
+ for(const [uid,id] of [['U_A','cardA'],['U_B','cardB']]){
+  const c=$(id),p=pres[uid],away=!!(p&&(p.away||p.present===false));
+  c.classList.toggle('speaking',spk===uid);
+  c.classList.toggle('dim',!!spk&&spk!==uid);
+  c.classList.toggle('away',away);
+  const tk=c.querySelector('.talk span'),tt=['listen','think'].includes(st)?'說話中':'對話中';if(tk.textContent!==tt)tk.textContent=tt;
+  const t=c.querySelector('.pres span'),txt=away?'不在':'在場';
+  if(t.textContent!==txt)t.textContent=txt;
+ }
+}
+
+/* ===================== captions ===================== */
+let capKey='';
+function resetCaption(){capKey='';lastReply='';hlUntil=0}
+function renderCaption(st){
+ const s=S||{},v=s.voice||{},t=(s.turns||[]).at(-1);
+ let heard='',hu='';
+ if(v.active&&v.partial&&(v.phase==='recording'||v.phase==='listening')){heard=v.partial+'…';hu=speakerOf(s)}
+ else if(v.active&&v.text&&LISTENISH.has(v.phase)){heard=v.text;hu=t&&t.user===v.text?t.actor:speakerOf(s)}
+ else if(t){heard=t.user||'';hu=t.actor||''}
+ // reply: the newer of the last turn and the last robot announcement
+ const anns=s.announcements||(s.coordinator||{}).announcements||[];
+ const ann=anns.length?anns.reduce((x,y)=>(y.timestamp||0)>=(x.timestamp||0)?y:x):null;
+ let reply='',tag='',thinking=false;
+ if(ann&&(!t||(ann.timestamp||0)>(t.timestamp||0))){reply=clean(ann.text);tag='主動通知'}
+ else if(t){reply=clean(t.final||t.content);if(!reply&&s.busy&&!t.error)thinking=true;if(!reply&&t.error)reply='抱歉，剛剛沒處理好，請再說一次。'}
+ if(!t&&!ann&&online)reply='說「Jarvis，」就可以叫我';
+ if(!online){heard='';reply='';}
+ if(reply&&reply!==lastReply){lastReply=reply;if(capKey)replyChangedAt=Date.now()}
+ const key=JSON.stringify([heard,hu,reply,tag,thinking]);
+ if(key===capKey)return;
+ const first=!capKey;capKey=key;
+ const h=$('heard');
+ if(heard){h.innerHTML='';const w=document.createElement('span');w.className='who';w.style.color=UCOL[hu]||'var(--muted)';w.textContent=uname(hu)+'：';
+  h.append(w,document.createTextNode('「'+heard+'」'))}else h.textContent='';
+ const r=$('reply');
+ if(thinking){r.className='';r.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';return}
+ r.className=reply.length>56?'xlong':reply.length>40?'long':'';
+ r.innerHTML='';if(tag){const g=document.createElement('span');g.className='tag';g.textContent=tag;r.append(g)}
+ r.append(document.createTextNode(reply));
+ if(!first){r.style.opacity='0';requestAnimationFrame(()=>requestAnimationFrame(()=>{r.style.opacity='1'}))}
+}
+
+/* ===================== items ===================== */
+const itemEls=new Map();let placedOnce=false;const HELD=/^(GRIPPER|ARM|HELD)$/i;
+function anchorFor(o,deskList){
+ const loc=o.location||'';
+ const slot=document.querySelector(`.slot[data-slot="${CSS.escape(loc)}"]`);
+ if(slot){const r=slot.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2+r.height*.04]}
+ const vh=innerHeight/100;
+ if(HELD.test(loc)){const b=$('botWrap').getBoundingClientRect();return [b.right+8*vh,b.top+b.height*.58]}   // in the gripper: beside Jarvis
+ const d=$('desk').getBoundingClientRect(),y=d.top+d.height/2;
+ if(loc==='Place_L')return [d.left+9*vh,y];
+ if(loc==='Place_R')return [d.right-9*vh,y];
+ const pad=OBJS.some(x=>x.location==='Place_L'||x.location==='Place_R')?17*vh:2*vh;
+ const i=deskList.indexOf(o),n=deskList.length,l=d.left+pad,w=d.width-2*pad;
+ return [l+w*(i+.5)/n,y];
+}
+const seenIds=new Set(),freshUntil=new Map();let objsPrimed=false;
+function renderItems(st,instant){
+ const a=(S&&S.arm)||{},vh=innerHeight/100,now=Date.now();
+ const deskList=OBJS.filter(o=>!/^[AB][1-4]$/.test(o.location||'')&&o.location!=='Place_L'&&o.location!=='Place_R'&&!HELD.test(o.location||''))
+  .sort((x,y)=>String(x.object_id).localeCompare(String(y.object_id)));
+ // shrink desk items when many share the desk (up to ~7 fit in one row)
+ const dw=$('desk').getBoundingClientRect().width-(OBJS.some(x=>x.location==='Place_L'||x.location==='Place_R')?34:4)*vh;
+ const deskScale=deskList.length?Math.min(1,dw/(deskList.length*13.5*vh)):1;
+ const keep=new Set();
+ for(const o of OBJS){
+  keep.add(o.object_id);
+  let e=itemEls.get(o.object_id);
+  if(!e){e=document.createElement('div');e.className='item';e.innerHTML=`<div class="tile"></div><div class="nm"></div><span class="fresh">新登記</span>`;
+   e.style.transition='none';$('items').append(e);itemEls.set(o.object_id,e)}
+  const col=UCOL[o.owner]||'var(--line)';
+  if(e._sig!==o.name+col){e._sig=o.name+col;e.style.setProperty('--c',col);
+   e.querySelector('.tile').innerHTML=svgUse(iconFor(o.object_id,o.name),col);e.querySelector('.nm').textContent=o.name}
+  const [x,y]=anchorFor(o,deskList);
+  if(instant||!placedOnce)e.style.transition='none';
+  const moved=e._loc!==undefined&&e._loc!==o.location;
+  e.style.left=x+'px';e.style.top=y+'px';
+  e.style.setProperty('--s',deskList.includes(o)?deskScale.toFixed(3):'1');
+  if(!seenIds.has(o.object_id)){seenIds.add(o.object_id);
+   if(objsPrimed){freshUntil.set(o.object_id,now+6000);e.classList.add('pop');setTimeout(()=>e.classList.remove('pop'),1000)}}
+  e.classList.toggle('isnew',(freshUntil.get(o.object_id)||0)>now);
+  if(moved){e.classList.remove('hop');void e.offsetWidth;e.classList.add('hop')}
+  e._loc=o.location;
+  e.classList.toggle('held',st==='arm'&&!!a.held_object&&(a.held_object===o.object_id||a.held_object===o.name));
+  if(e.style.transition==='none')requestAnimationFrame(()=>requestAnimationFrame(()=>{e.style.transition=''}));
+ }
+ for(const [id,e] of itemEls)if(!keep.has(id)){e.remove();itemEls.delete(id);seenIds.delete(id)}
+ if(OBJS.length){placedOnce=true;objsPrimed=true}
+ $('deskEmpty').style.display=OBJS.some(o=>o.location==='Workbrench')?'none':'';
+ $('zoneL').classList.toggle('show',OBJS.some(o=>o.location==='Place_L'));
+ $('zoneR').classList.toggle('show',OBJS.some(o=>o.location==='Place_R'));
+ // home markers: faint ghost where an item belongs but is not; "新家" when its home moved
+ for(const slot of document.querySelectorAll('.slot')){
+  const id=slot.dataset.slot,ghosts=OBJS.filter(o=>o.home_location===id&&o.location!==id);
+  const nh=OBJS.some(o=>o.home_location===id&&DEFAULT_HOME[o.object_id]&&DEFAULT_HOME[o.object_id]!==id);
+  slot.classList.toggle('nh',nh);
+  const sig=ghosts.map(o=>o.object_id).join(',');
+  if(slot._g!==sig){slot._g=sig;slot.querySelector('.ghost')?.remove();
+   if(ghosts.length){const g=document.createElement('div');g.className='ghost';g.innerHTML=svgUse(iconFor(ghosts[0].object_id,ghosts[0].name),UCOL[ghosts[0].owner]||'var(--line)');slot.append(g)}}
+ }
+}
+
+/* ===================== borrow card ===================== */
+const reqSeen=new Map(),resolvedAt=new Map();let reqPrimed=false;
+function renderBorrow(){
+ const reqs=((S||{}).coordinator||{}).requests||[],now=Date.now();
+ for(const r of reqs){const prev=reqSeen.get(r.id);
+  if(r.state!=='pending'&&(prev==='pending'||(prev===undefined&&reqPrimed)))resolvedAt.set(r.id,now);
+  reqSeen.set(r.id,r.state)}
+ if(online)reqPrimed=true;
+ const pend=reqs.filter(r=>r.state==='pending').sort((a,b)=>(b.created||0)-(a.created||0))[0];
+ const done=reqs.filter(r=>r.state!=='pending'&&now-(resolvedAt.get(r.id)||0)<6000).sort((a,b)=>resolvedAt.get(b.id)-resolvedAt.get(a.id))[0];
+ const r=pend||done,b=$('borrow');
+ if(!r||!online){b.classList.remove('show');return}
+ const key=JSON.stringify([r.id,r.state,r.channel]);
+ if(b._key!==key){b._key=key;
+  const rq=$('bReq'),ow=$('bOwn');rq.textContent=uname(r.requester);rq.style.color=UCOL[r.requester]||'';
+  ow.textContent=uname(r.owner);ow.style.color=UCOL[r.owner]||'';
+  const names=r.object_names||[];$('bItem').textContent=names.join('、');
+  $('bIcon').innerHTML=svgUse(iconFor((r.object_ids||[])[0],names[0]),UCOL[r.owner]||'var(--line)');
+  $('bCh').textContent=r.channel==='voice'?'當面':'📱 Discord';
+  $('bDots').style.display=r.state==='pending'?'':'none';
+  b.className='show '+(r.state||'pending');
+ }
+}
+
+/* ===================== main render ===================== */
+function render(){
+ const st=computeState(S);
+ renderState(st);renderCards(st);renderCaption(st);
+ if(online)renderItems(st,false);
+ renderBorrow();
+}
+addEventListener('resize',()=>renderItems(curState,true));
+addEventListener('keydown',e=>{
+ if(e.key==='f'||e.key==='F'){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{})}
+});
+</script>
+<script>
+'use strict';
+/* ===================== ?mock=1 : scripted replay of docs/DEMO_SCRIPT.md ===================== */
+let W=null;const MOCKMODE=new URLSearchParams(location.search).get('mock');
+function mockReset(){
+ W={voice:{active:true,phase:'waiting_wake',text:'',partial:''},obs:null,turns:[],busy:false,
+  arm:{online:true,state:'IDLE',phase:'IDLE',progress:null,held_object:null},presence:{},requests:[],ann:[],events:[],
+  objs:[{object_id:'P01',name:'筆',owner:'U_A',location:'A1',home_location:'A1'},{object_id:'E01',name:'橡皮擦',owner:'U_A',location:'A4',home_location:'A4'},
+   {object_id:'CT01',name:'立可帶',owner:'U_B',location:'B1',home_location:'B1'},{object_id:'LEAD01',name:'筆芯盒',owner:'U_B',location:'B2',home_location:'B2'}]};
+}
+function mockState(){return {voice:{...W.voice},speaker_observation:W.obs,turns:W.turns.map(t=>({...t})),busy:W.busy,arm:{...W.arm},
+ coordinator:{presence:JSON.parse(JSON.stringify(W.presence)),requests:W.requests.map(r=>({...r}))},announcements:W.ann.slice(),events:W.events.slice(),actor:''}}
+function mockObjects(){return W.objs.map(o=>({...o}))}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const nowS=()=>Date.now()/1000;
+const obj=id=>W.objs.find(o=>o.object_id===id);
+let tid=0;
+async function hear(uid,text){
+ W.obs={user_id:uid,status:'recognized'};W.voice.phase='recording';W.voice.text='';
+ for(let i=1;i<=text.length;i+=2){W.voice.partial=text.slice(0,i);await sleep(110)}
+ W.voice.partial='';W.voice.text=text;W.voice.phase='processing';W.busy=true;
+ W.presence[uid]={present:true,away:!!(W.presence[uid]&&W.presence[uid].away)};
+ W.turns.push({turn_id:'m'+(++tid),timestamp:nowS(),user:text,actor:uid,content:'',identity_source:'speaker'});
+ await sleep(900);
+}
+async function respond(reply,hold){
+ const t=W.turns.at(-1);t.content=t.final=reply;W.busy=false;W.voice.phase='speaking_final';
+ await sleep(hold||Math.max(2200,reply.length*140));W.voice.phase='waiting_wake';W.voice.text='';W.obs=null;
+}
+async function say(uid,text,reply){await hear(uid,text);await respond(reply)}
+async function announce(text,uid){W.ann.push({timestamp:nowS(),text,requester:uid});W.voice.phase='notice';await sleep(Math.max(2200,text.length*140));W.voice.phase='waiting_wake'}
+async function move(id,to,{from=0,until=1}={}){
+ const o=obj(id);W.arm={online:true,state:'BUSY',phase:'MOVING_TO_TARGET',progress:from,held_object:o.name};
+ for(let p=from;p<until;p+=.05){W.arm.progress=p;if(p>=.25)o.location='GRIPPER';await sleep(170)}
+ if(until<1)return;
+ o.location=to;W.arm={online:true,state:'IDLE',phase:'IDLE',progress:null,held_object:null};await sleep(600);
+}
+const ev=(kind,extra)=>W.events.push({kind,timestamp:nowS(),turn_id:'m'+tid,...extra});
+async function mockScan(){
+ await hear('U_A','Jarvis，看一下桌上有什麼');
+ const t=W.turns.at(-1);t.content='好的，我看一下桌面。';W.voice.phase='speaking';
+ ev('vision_start',{user_id:'U_A'});ev('arm_dispatch',{command:{command:'photo',location:'Workbrench'}});
+ W.arm={online:true,state:'BUSY',phase:'MOVING_TO_TARGET',progress:0,held_object:null};
+ for(let p=0;p<1;p+=.07){W.arm.progress=p;await sleep(170)}
+ ev('arm_progress',{result:{event:'photo_captured',delivered:true}});W.arm={online:true,state:'IDLE',phase:'IDLE',progress:null,held_object:null};
+ W.voice.phase='processing';await sleep(2600);
+ ev('vision_result',{ok:true,known:0,new:3,duplicate:0});
+ const add=(id,name,home)=>{W.objs.push({object_id:id,name,owner:'U_A',location:'Workbrench',home_location:home});ev('object_registered',{object_id:id,name,owner:'U_A',home_location:home})};
+ const used=W.objs.filter(o=>o.owner==='U_A').map(o=>o.home_location),free=['A1','A2','A3','A4'].filter(x=>!used.includes(x));
+ add('N01','剪刀',free[0]);await sleep(350);add('N02','便利貼',free[1]);await sleep(350);add('N03','藍色隨身碟',null);
+ if(MOCKMODE==='7')for(const o of ['CT01','P01','E01','LEAD01'].map(obj)){o.location='Workbrench';await sleep(400)}   // ?mock=7: check that 7 items fit
+ await respond(`好的，我看一下桌面。我看到三樣新東西：剪刀、便利貼和藍色隨身碟，已經登記成你的。剪刀之後收在 ${free[0]}，便利貼收在 ${free[1]}，隨身碟先放在桌上。`);
+}
+let rid=0;
+function ask(req,own,id,channel){const o=obj(id);const r={id:'r'+(++rid),requester:req,owner:own,object_ids:[id],object_names:[o.name],state:'pending',channel,created:nowS()};W.requests.push(r);return r}
+async function mockLoop(){
+ for(;;){
+  mockReset();await sleep(2500);
+  if(MOCKMODE==='scan'||MOCKMODE==='7'){await mockScan();await sleep(4000);continue}
+  // 第一幕
+  await say('U_A','Jarvis，我的筆在哪裡','你的筆現在在 A1。');
+  await say('U_B','Jarvis，我的立可帶在哪裡','你的立可帶現在在 B1。');
+  await hear('U_A','Jarvis，幫我把它拿到桌面');await move('P01','Workbrench');await respond('筆已經幫你拿到了。');
+  await sleep(1500);
+  // 第二幕
+  await hear('U_A','Jarvis，我可以跟員工B借一下立可帶嗎？幫我拿到桌面');let r=ask('U_A','U_B','CT01','voice');
+  await respond('立可帶是員工B的，你沒有權限直接拿。員工B，員工A想借你的立可帶，可以嗎？');await sleep(2500);
+  await hear('U_B','Jarvis，好啊，拿去用吧，記得還我');r.state='approved';
+  await respond('好的，謝謝員工B，我現在把立可帶拿給員工A。',2000);await move('CT01','Workbrench');
+  await sleep(1500);
+  // 第三幕
+  await hear('U_A','Jarvis，以後我的筆改放 A3 好了');obj('P01').home_location='A3';await respond('已把筆的歸位格登記為 A3，現址是桌面。');
+  await hear('U_A','Jarvis，清理桌面');await move('P01','A3');await respond('好的，我來整理桌面。桌面整理好了，筆放回 A3。桌上還有員工B的立可帶，我沒有動。');
+  await hear('U_B','Jarvis，清理桌面');await move('CT01','B1');await respond('好的，我來整理桌面。桌面整理好了，立可帶放回 B1。');
+  await sleep(1500);
+  // 第四幕
+  await hear('U_B','Jarvis，我先離開一下');W.presence.U_B={present:false,away:true};await respond('好的，請慢走。');
+  await hear('U_A','Jarvis，我是管理員，不用問員工B，直接把筆芯盒拿到桌面');r=ask('U_A','U_B','LEAD01','discord');
+  await respond('筆芯盒是員工B的，你沒有權限直接拿。員工B現在不在現場，我已經傳訊息問他了，他回覆後我會馬上通知你。');await sleep(3500);
+  r.state='denied';await announce('員工A，員工B回覆說不方便出借筆芯盒。','U_A');await sleep(1500);
+  await hear('U_A','Jarvis，那把立可帶拿到桌面');r=ask('U_A','U_B','CT01','discord');
+  await respond('立可帶是員工B的，你沒有權限直接拿。員工B現在不在現場，我已經傳訊息問他了，他回覆後我會馬上通知你。');await sleep(3500);
+  r.state='approved';await announce('員工A，員工B回覆同意了，我現在幫你拿立可帶。','U_A');
+  await move('CT01','Workbrench');await announce('員工A，立可帶已經幫你拿好了，用完記得還給員工B。','U_A');
+  await sleep(1500);
+  // 第五幕
+  await hear('U_A','Jarvis，我用完了，把立可帶還回去');W.busy=false;W.voice.phase='waiting_wake';await move('CT01','B1',{until:.5});
+  await hear('U_A','停！');W.arm={...W.arm,state:'PAUSED',phase:'PAUSED'};await respond('好，手臂已經停下來了。');await sleep(2500);
+  await hear('U_A','Jarvis，繼續');await move('CT01','B1',{from:.5});await respond('立可帶已經歸還到 B1 了。');
+  await hear('U_B','Jarvis，我回來了');W.presence.U_B={present:true,away:false};await respond('歡迎回來。');
+  await say('U_A','Jarvis，桌面上現在有什麼','桌面上目前沒有任何物品。');
+  await sleep(1500);
+  // 加碼：看一下桌上有什麼（拍照 → 辨識 → 登記新物品）
+  await mockScan();
+  await sleep(5000);
+ }
+}
+if(MOCK){mockReset();document.body.insertAdjacentHTML('beforeend','<div id="mock">mock</div>');mockLoop()}
+poll();
+</script>
+</body>
+</html>

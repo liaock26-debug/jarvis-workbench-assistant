@@ -188,3 +188,16 @@ def test_delivery_plans_use_canonical_targets(spoken, target):
         phrase = "把筆芯盒的預設位置改為A2"
         with pytest.raises(ValueError, match="物主的 B 區"):
             execute(db, storage_command(phrase), phrase, "U_B")
+
+
+@pytest.mark.parametrize("text,action,item", [
+    ("那把立可帶拿到桌面", "place", "立可帶"),
+    ("好，再把筆拿到桌面", "place", "筆"),
+    ("那就把我的筆放回原位", "restore", "筆"),
+    ("嗯把橡皮擦拿到桌面", "place", "橡皮擦"),
+    ("那個拿到桌面", "place", "那個"),      # determiner, left for the model to resolve
+    ("那支筆拿到桌面", "place", "那支筆"),
+])
+def test_spoken_lead_in_is_not_part_of_the_item(text, action, item):
+    command = storage_command(text)
+    assert (command["action"], command["item"]) == (action, item)

@@ -18,6 +18,20 @@ def create_tables(db):
         owner TEXT NOT NULL REFERENCES users(user_id), location TEXT NOT NULL,
         home_location TEXT REFERENCES locations(location)
     )""")
+    create_vision_table(db)
+
+
+# Vision hints for objects registered from a desk photo (additive side table; the objects table and
+# its seed stay unchanged, so older databases and the demo reset keep working).
+VISION_COLUMNS = ("object_id", "name_en", "color", "xy_mm", "yaw_deg", "width_mm", "graspable",
+                  "center_px", "size_px", "confidence", "seen_at", "registered_by")
+
+
+def create_vision_table(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS object_vision (
+        object_id TEXT PRIMARY KEY, name_en TEXT, color TEXT, xy_mm TEXT, yaw_deg REAL, width_mm REAL,
+        graspable INTEGER, center_px TEXT, size_px TEXT, confidence REAL, seen_at REAL, registered_by TEXT
+    )""")
 
 
 def ensure_locations(db):

@@ -220,3 +220,92 @@ def test_face_playback_levels_are_local_to_session(tmp_path):
     v.run_process = play
     assert not v.play_segment(["paplay"], wav, True)
     assert not v.snapshot("s")["playing"]
+
+
+def test_fix_transcript_repairs_slot_names_and_variants():
+    from project_a_llm.chat_voice import fix_transcript
+    assert fix_transcript("把筆的預設位置改成A三。") == "把筆的預設位置改成A3。"
+    assert fix_transcript("把筆芯盒放到 a 二") == "把筆芯盒放到 A2"
+    assert fix_transcript("我的立可帶在哪裏？") == "我的立可帶在哪裡？"
+    assert fix_transcript("放到B4，再拿A1") == "放到B4，再拿A1"
+    assert fix_transcript("USB 一條、LAB 三樓") == "USB 一條、LAB 三樓"
+
+
+def test_voice_waits_for_a_busy_node_instead_of_stopping(monkeypatch):
+    from project_a_llm import chat_voice
+    loop = chat_voice.VoiceLoop.__new__(chat_voice.VoiceLoop)
+    import threading
+    loop.stop_event = threading.Event()
+    spoken, phases, calls = [], [], []
+
+    class Node:
+        def submit(self, sid, text, think, from_voice, speech_ended_at):
+            calls.append(text)
+            if len(calls) < 3:
+                raise ValueError("模型正在處理上一輪，請等待完成")
+            return "tid-1"
+    loop.node, loop.sid = Node(), "s"
+    loop.speak = lambda text, phase, **kw: spoken.append(text) or True
+    loop.update = lambda phase, **kw: phases.append(phase)
+    monkeypatch.setattr(loop.stop_event, "wait", lambda seconds: False)
+    assert loop.submit_when_free("立可帶", False, None) == "tid-1"
+    assert len(calls) == 3 and phases == ["waiting_busy"] and len(spoken) == 1
+
+    class Bad:
+        def submit(self, *a, **k):
+            raise ValueError("請輸入 1–2000 字")
+    loop.node, spoken[:], phases[:] = Bad(), [], []
+    assert loop.submit_when_free("x", False, None) is None
+    assert phases == ["rejected"] and "沒辦法處理" in spoken[0]
+
+
+def test_spoken_text_hides_location_codes_and_tool_names():
+    from project_a_llm.jarvis_tts import clean_spoken_text
+    said = clean_spoken_text("我會呼叫 `workbench_action` 工具，把筆（P01）放到 `Workbrench`，或Place_L。放到Workbrench")
+    assert "workbench_action" not in said and "Workbrench" not in said and "P01" not in said
+    assert "桌面" in said and "左交付區" in said and "筆" in said
+
+
+def test_set_home_with_a_leading_time_word():
+    from project_a_llm.inventory import storage_command
+    for text in ("以後我的筆的預設位置改成A3。", "從現在開始我的筆的預設位置改成A3", "我的筆的預設位置改成A3"):
+        command = storage_command(text)
+        assert command and command["item"] == "筆" and command["location"] == "A3" and command["person"] == "@me", text
+
+
+def test_streamed_sentences_are_not_spoken_twice():
+    from project_a_llm.chat_voice import unspoken_part
+    streamed = "好的，我現在去拿筆。好的，筆已經幫您拿到桌面上了。"
+    assert unspoken_part("好的，筆已經幫您拿到桌面上了。", streamed) == ""
+    assert unspoken_part("好的，筆已經幫您拿到桌面上了。還需要別的嗎？", streamed) == "還需要別的嗎？"
+    assert unspoken_part("我現在去拿筆。筆到了。", "我現在去拿筆。") == "筆到了。"
+
+
+def test_wake_chime_is_short_and_can_be_turned_off(monkeypatch, tmp_path):
+    import wave as wavemod
+    from project_a_llm import chat_voice
+    started = []
+    monkeypatch.setattr(chat_voice.tempfile, "gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr(chat_voice.subprocess, "Popen", lambda command, **kw: started.append(command))
+    voice = chat_voice.VoiceLoop.__new__(chat_voice.VoiceLoop)
+    voice.chime()
+    assert started and started[0][0] == "paplay"
+    with wavemod.open(str(tmp_path / "jarvis-wake-chime.wav")) as w:
+        assert w.getnframes() / w.getframerate() < 0.2   # shorter than the 0.3 s speech start
+    monkeypatch.setenv("PROJECT_A_WAKE_CHIME", "0")
+    voice.chime()
+    assert len(started) == 1
+
+
+def test_noisy_room_turns_off_follow_up_listening(monkeypatch):
+    from project_a_llm.chat_voice import VoiceLoop
+    import threading
+    voice = VoiceLoop.__new__(VoiceLoop)
+    voice.lock, voice.status = threading.RLock(), {}
+    assert not voice.room_is_noisy()                       # no measurement yet
+    voice.status["diagnostics"] = {"ambient_dbfs": -68.0}  # quiet classroom
+    assert not voice.room_is_noisy()
+    voice.status["diagnostics"] = {"ambient_dbfs": -30.0}  # crowd talking nearby
+    assert voice.room_is_noisy()
+    monkeypatch.setenv("PROJECT_A_FOLLOWUP_NOISE_DBFS", "-20")
+    assert not voice.room_is_noisy()

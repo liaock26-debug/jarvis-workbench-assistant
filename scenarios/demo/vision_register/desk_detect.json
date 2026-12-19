@@ -1,0 +1,13 @@
+{
+  "objects": [
+    {"name": "筆", "name_en": "pen", "color": "藍色", "match": "P01", "confidence": 0.93,
+     "box_2d": [304, 176, 321, 293], "center_px": [300, 300], "angle_deg": 0.0, "size_px": [150, 16]},
+    {"name": "剪刀", "name_en": "scissors", "color": "紅色", "match": null, "confidence": 0.91,
+     "box_2d": [484, 445, 516, 555], "center_px": [640, 480], "angle_deg": 0.0, "size_px": [140, 30]},
+    {"name": "便利貼", "name_en": "sticky notes", "color": "黃色", "match": null, "confidence": 0.88,
+     "box_2d": [589, 676, 661, 730], "center_px": [900, 600], "angle_deg": 0.0, "size_px": [70, 70]}
+  ],
+  "model": "fake-fixture",
+  "image_size": [1280, 960],
+  "elapsed_ms": 0
+}

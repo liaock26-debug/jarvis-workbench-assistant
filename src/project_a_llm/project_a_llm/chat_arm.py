@@ -1,5 +1,6 @@
 """Bounded sequential v1 arm execution (handover, pick, place, store, home & controls)."""
 import json
+import os
 import threading
 import time
 import uuid
@@ -8,6 +9,11 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
 from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC
+
+
+def send_hints():
+    """Optional v1 ``hints`` for registered objects; PROJECT_A_ARM_HINTS=0 for an arm that rejects them."""
+    return os.getenv("PROJECT_A_ARM_HINTS", "1") != "0"
 
 
 class ChatArm:
@@ -156,6 +162,23 @@ class ChatArm:
             with self.condition:
                 self.control_pending.pop(rid, None)
 
+    def photo(self, actor, turn_id, emit, location="Workbrench"):
+        """Move to the taught photo pose and trigger the camera; the image arrives at /api/camera.
+
+        Returns the usual execute() receipt plus ``photo_event`` (the arm's optional
+        ``photo_captured`` event, or None when the arm does not report one).
+        """
+        seen = []
+
+        def capture(kind, **fields):
+            if kind == "arm_progress" and isinstance(fields.get("result"), dict):
+                seen.append(fields["result"])
+            emit(kind, **fields)
+
+        receipt = self.execute([{"command": "photo", "location": location}], actor, turn_id, capture)
+        receipt["photo_event"] = next((e for e in seen if e.get("event") == "photo_captured"), None)
+        return receipt
+
     def execute(self, tasks, actor, turn_id, emit, *, store_request=None):
         receipts = []
         deadline = time.monotonic() + 300
@@ -168,6 +191,8 @@ class ChatArm:
                 cmd_type = t.get("command", "handover")
                 if cmd_type == "home":
                     dispatch_items.append({"command": "home"})
+                elif cmd_type == "photo":
+                    dispatch_items.append({"command": "photo", "location": t.get("location") or "Workbrench"})
                 elif cmd_type == "pick":
                     dispatch_items.append({
                         "command": "pick",
@@ -187,6 +212,8 @@ class ChatArm:
                         "source_location": t["source_location"],
                         "target_location": t["target_location"],
                     })
+                if t.get("hints") and cmd_type in ("pick", "place", "handover"):
+                    dispatch_items[-1]["hints"] = t["hints"]  # registered object: grasp hints for the arm
 
         if not dispatch_items:
             return dict(
@@ -220,6 +247,10 @@ class ChatArm:
             elif cmd_name == "handover":
                 for k in ("object_id", "source_location", "target_location"):
                     request[k] = spec[k]
+            elif cmd_name == "photo":
+                request["location"] = spec.get("location") or "Workbrench"
+            if spec.get("hints") and cmd_name in ("pick", "place", "handover", "store") and send_hints():
+                request["hints"] = spec["hints"]
 
             with self.condition:
                 settle = time.monotonic() + 2
@@ -229,6 +260,12 @@ class ChatArm:
                     and time.monotonic() < settle
                 ):
                     self.condition.wait(0.1)
+                # A previous task (e.g. a hand-over run for an approved borrow just before this one)
+                # may still be finishing: wait briefly for the arm to report IDLE instead of refusing.
+                settle = time.monotonic() + float(os.getenv("PROJECT_A_ARM_BUSY_WAIT", "20"))
+                while (time.monotonic() - self.seen < 3 and self.state.get("state") == "BUSY"
+                       and time.monotonic() < settle):
+                    self.condition.wait(0.2)
                 state = self.snapshot()
                 held = state.get("held_object")
                 gripper_conflict = (
@@ -254,7 +291,7 @@ class ChatArm:
                     boot=state["boot_id"],
                     events=[],
                     result=None,
-                    direct_event_completion=(cmd_name == "home"),
+                    direct_event_completion=(cmd_name in ("home", "photo")),
                 )
                 self.pending[rid] = item
 

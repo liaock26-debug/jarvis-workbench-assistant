@@ -1,0 +1,37 @@
+{
+  "name": "d3_presence_away",
+  "description": "員工B 說過話但被標記離開：改用訊息詢問而非當面問",
+  "steps": [
+    {
+      "say": "我的立可帶在哪裡",
+      "speaker": "U_B"
+    },
+    {
+      "presence": {
+        "user_id": "U_B",
+        "away": true
+      }
+    },
+    {
+      "say": "把立可帶拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "mock"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        }
+      }
+    }
+  ],
+  "requires_llm": false
+}

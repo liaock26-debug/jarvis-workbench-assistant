@@ -1,8 +1,11 @@
 """ROS arm API simulator plus an offline local 3D dashboard. Never drives hardware."""
 import json
+import os
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from urllib.request import ProxyHandler, Request, build_opener
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,6 +18,46 @@ from std_msgs.msg import String
 from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC
 from project_a_llm.arm_sim_core import ArmSimulator, PREFIX, ProtocolError
 
+CAMERA_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+
+
+def stack_chat_port():
+    """The chat port the launcher actually chose (run_demo.sh --camera exports PROJECT_A_STACK_INFO)."""
+    try:
+        with open(os.getenv("PROJECT_A_STACK_INFO", ""), encoding="utf-8") as handle:
+            return int(json.load(handle)["chat_port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def deliver_sim_photo(path=None, port=None, opener=None):
+    """Send the configured simulated camera image to the chat node, like the real receiver does.
+
+    PROJECT_A_SIM_CAMERA_IMAGE names an image file and is re-read on every photo, so a scenario
+    can swap the picture between scans.
+    """
+    path = path if path is not None else os.getenv("PROJECT_A_SIM_CAMERA_IMAGE", "").strip()
+    if not path:
+        return dict(delivered=False, reason="PROJECT_A_SIM_CAMERA_IMAGE is not set")
+    mime = CAMERA_TYPES.get(os.path.splitext(path)[1].lower())
+    if mime is None:
+        return dict(delivered=False, reason="simulated camera image must be .jpg, .png or .webp")
+    try:
+        with open(path, "rb") as handle:
+            image = handle.read(8 * 1024 * 1024 + 1)
+    except OSError as error:
+        return dict(delivered=False, reason=f"cannot read simulated camera image: {error.strerror}")
+    if not image or len(image) > 8 * 1024 * 1024:
+        return dict(delivered=False, reason="simulated camera image is empty or larger than 8 MB")
+    port = port or int(os.getenv("PROJECT_A_CHAT_PORT") or os.getenv("CHAT_PORT") or stack_chat_port() or 8767)
+    request = Request(f"http://127.0.0.1:{port}/api/camera", data=image, method="POST",
+                      headers={"Content-Type": mime, "X-Camera-Source": "arm_sim"})
+    try:
+        with (opener or build_opener(ProxyHandler({}))).open(request, timeout=4) as response:
+            return dict(delivered=response.status == 200, size=len(image), port=port)
+    except OSError as error:
+        return dict(delivered=False, size=len(image), reason=f"chat node did not accept the image: {error}")
+
 
 class ArmSimNode(Node):
     def __init__(self):
@@ -25,7 +68,9 @@ class ArmSimNode(Node):
         self.events_pub = self.create_publisher(String, PREFIX + "/event", 100)
         self.state_pub = self.create_publisher(String, PREFIX + "/state",
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
-        self.engine = ArmSimulator(self.publish_event)
+        self.camera_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sim_camera")
+        self.engine = ArmSimulator(self.publish_event,
+                                   camera=lambda request: self.camera_pool.submit(deliver_sim_photo))
         self.latest_snapshot = None
         self.legacy = OrderedDict()
         self.create_subscription(String, PREFIX + "/command", lambda m: self.receive(m, False), 10)
@@ -57,6 +102,9 @@ class ArmSimNode(Node):
                 # Only initialize an unused world; later snapshots never teleport objects.
                 if not self.engine.world_used and not self.engine.active:
                     self.engine.reset_world(objects)
+                else:
+                    # Newly registered items (e.g. from a desk photo) appear where the DB says.
+                    self.engine.adopt_objects(data["objects"])
         except (ValueError, TypeError, KeyError) as error:
             self.get_logger().warning("World snapshot not imported: " + str(error))
 

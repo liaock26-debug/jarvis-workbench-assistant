@@ -106,7 +106,7 @@ class StateNode(Node):
                         if changed.rowcount != 1:
                             raise ValueError("物品來源位置已變更，請重試。")
                     data["simulated"] = True
-            if req.action in ("move", "set_home") or (data.get("simulated") and data["tasks"]):
+            if req.action in ("move", "set_home", "register") or (data.get("simulated") and data["tasks"]):
                 self.refresh(force=True)
             res.result_json = json.dumps(data, ensure_ascii=False)
             res.ok = True

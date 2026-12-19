@@ -1,0 +1,81 @@
+{
+  "name": "b_permission_voice",
+  "description": "員工B 在場；員工A 借立可帶被擋，員工B 當面說「可以」後才搬運",
+  "steps": [
+    {
+      "say": "我的立可帶在哪裡",
+      "speaker": "U_B",
+      "expect": {
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "把立可帶拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "voice",
+            "owner": "U_B"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        },
+        "coordinator": [
+          {
+            "requester": "U_A",
+            "owner": "U_B",
+            "object_ids": [
+              "CT01"
+            ],
+            "state": "pending",
+            "channel": "voice"
+          }
+        ]
+      }
+    },
+    {
+      "say": "可以",
+      "speaker": "U_B",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_decision",
+            "decision": "approved",
+            "requester": "U_A"
+          },
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "Workbrench",
+            "home_location": "B1"
+          }
+        },
+        "arm_objects": {
+          "CT01": "Workbrench"
+        },
+        "coordinator": [
+          {
+            "object_ids": [
+              "CT01"
+            ],
+            "state": "approved",
+            "executed": true,
+            "decision_channel": "voice"
+          }
+        ]
+      }
+    }
+  ],
+  "requires_llm": false
+}

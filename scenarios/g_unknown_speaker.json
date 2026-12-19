@@ -1,0 +1,31 @@
+{
+  "name": "g_unknown_speaker",
+  "description": "未知發話者要求搬運：要求確認身分，不搬運",
+  "steps": [
+    {
+      "say": "把筆拿到桌面",
+      "speaker": "",
+      "expect": {
+        "events": [
+          "identity_required"
+        ],
+        "no_events": [
+          "arm_dispatch",
+          "permission_denied"
+        ],
+        "objects": {
+          "P01": {
+            "location": "A1"
+          },
+          "CT01": {
+            "location": "B1"
+          }
+        },
+        "arm_objects": {
+          "P01": "A1"
+        }
+      }
+    }
+  ],
+  "requires_llm": false
+}

@@ -4,6 +4,8 @@
 
 ## 快速開始
 
+**期末示範（WSL Ubuntu-22.04，一鍵）**：在 Windows 雙擊 `scripts\run_demo.cmd`，會啟動控制室（8765）、Jarvis（8767）、3D 手臂模擬（8768）與資料庫副本並開啟瀏覽器；關閉視窗即停止。WSL 內可用 `bash scripts/run_demo.sh start|stop|status|reset`。情境回歸測試：`python3 scripts/scenario_test.py --start`（情境在 `scenarios/*.json`）。
+
 在已安裝 ROS 2 Humble 與 colcon 的 Ubuntu-D 中，先進入儲存庫根目錄。本工作區的路徑如下；若 clone 到別處，請改用自己的路徑。
 
 ```bash

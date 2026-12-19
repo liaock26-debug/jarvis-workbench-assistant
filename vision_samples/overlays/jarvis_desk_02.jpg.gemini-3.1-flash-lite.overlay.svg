@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1152" height="864" viewBox="0 0 1152 864">
+<image href="../jarvis_desk_02.jpg" x="0" y="0" width="1152" height="864"/>
+<rect x="642.8" y="205.6" width="171.6" height="142.6" fill="none" stroke="#ff3b30" stroke-width="3"/>
+<line x1="642.8" y1="219.9" x2="814.4" y2="333.9" stroke="#ff3b30" stroke-width="2"/>
+<circle cx="728.6" cy="276.9" r="4" fill="#ff3b30"/>
+<text x="642.8" y="199.6" font-size="20" font-family="sans-serif" fill="#ff3b30" stroke="black" stroke-width="3" paint-order="stroke">立可帶 透明 = CT01</text>
+<rect x="282.2" y="259.2" width="163.6" height="152.9" fill="none" stroke="#34c759" stroke-width="3"/>
+<line x1="282.3" y1="412.2" x2="445.7" y2="259.2" stroke="#34c759" stroke-width="2"/>
+<circle cx="364.0" cy="335.7" r="4" fill="#34c759"/>
+<text x="282.2" y="253.2" font-size="20" font-family="sans-serif" fill="#34c759" stroke="black" stroke-width="3" paint-order="stroke">橡皮擦 白色 = E01</text>
+<rect x="733.8" y="484.7" width="168.2" height="160.7" fill="none" stroke="#007aff" stroke-width="3"/>
+<line x1="754.5" y1="645.4" x2="881.3" y2="484.8" stroke="#007aff" stroke-width="2"/>
+<circle cx="817.9" cy="565.1" r="4" fill="#007aff"/>
+<text x="733.8" y="478.7" font-size="20" font-family="sans-serif" fill="#007aff" stroke="black" stroke-width="3" paint-order="stroke">筆芯盒 透明 = LEAD01</text>
+<rect x="187.8" y="578.0" width="419.3" height="102.8" fill="none" stroke="#ff9500" stroke-width="3"/>
+<line x1="187.7" y1="586.7" x2="607.1" y2="672.1" stroke="#ff9500" stroke-width="2"/>
+<circle cx="397.4" cy="629.4" r="4" fill="#ff9500"/>
+<text x="187.8" y="572.0" font-size="20" font-family="sans-serif" fill="#ff9500" stroke="black" stroke-width="3" paint-order="stroke">筆 藍色 = P01</text>
+<text x="8" y="854" font-size="20" fill="white" stroke="black" stroke-width="3" paint-order="stroke" font-family="sans-serif">gemini-3.1-flash-lite 2049 ms, 4 objects</text></svg>

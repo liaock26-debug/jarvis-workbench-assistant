@@ -1,0 +1,48 @@
+{
+  "name": "i_set_home_pronoun",
+  "description": "（需 LLM）用代名詞改預設位置，之後歸位到新位置",
+  "requires_llm": true,
+  "steps": [
+    {
+      "say": "我的筆現在在哪裡？",
+      "speaker": "U_A"
+    },
+    {
+      "say": "以後它改放A3好了",
+      "speaker": "U_A",
+      "expect": {
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "P01": {
+            "home_location": "A3",
+            "location": "A1"
+          }
+        }
+      }
+    },
+    {
+      "say": "幫我把它拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "objects": {
+          "P01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    },
+    {
+      "say": "用完了，收回去吧",
+      "speaker": "U_A",
+      "expect": {
+        "objects": {
+          "P01": {
+            "location": "A3"
+          }
+        }
+      }
+    }
+  ]
+}

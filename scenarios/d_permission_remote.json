@@ -1,0 +1,80 @@
+{
+  "name": "d_permission_remote",
+  "description": "員工B 不在（未發話）：改用訊息詢問；遠端同意後自動搬運並主動通知",
+  "steps": [
+    {
+      "say": "把立可帶拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "mock"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        },
+        "coordinator": [
+          {
+            "object_ids": [
+              "CT01"
+            ],
+            "state": "pending",
+            "channel": "mock"
+          }
+        ]
+      }
+    },
+    {
+      "coordinator_reply": "approve",
+      "match": {
+        "object_ids": [
+          "CT01"
+        ]
+      },
+      "wait": {
+        "event": {
+          "kind": "announcement",
+          "text": "re:拿好了"
+        },
+        "timeout": 60
+      },
+      "expect": {
+        "events": [
+          {
+            "kind": "announcement",
+            "text": "re:同意",
+            "requester": "U_A",
+            "owner": "U_B"
+          },
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "Workbrench"
+          }
+        },
+        "arm_objects": {
+          "CT01": "Workbrench"
+        },
+        "coordinator": [
+          {
+            "object_ids": [
+              "CT01"
+            ],
+            "state": "approved",
+            "executed": true,
+            "decision_channel": "mock"
+          }
+        ]
+      }
+    }
+  ],
+  "requires_llm": false
+}

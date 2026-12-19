@@ -42,6 +42,15 @@ def capture_input(source_id):
     if not isinstance(source_id, str):
         raise ValueError('無效的 Jarvis 麥克風')
     scheme, _, identifier = source_id.partition(':')
+    if scheme == 'testwav' and os.getenv('PROJECT_A_VOICE_TEST') == '1':
+        # Regression hook (off unless the env flag is set): a recorded clip stands in for the
+        # microphone, paced in real time and followed by silence.
+        if not Path(identifier).is_file():
+            raise ValueError('測試音檔不存在')
+        return '', 'test-wav', [
+            'ffmpeg', '-loglevel', 'error', '-re', '-f', 'lavfi', '-t', os.getenv('PROJECT_A_VOICE_TEST_DELAY', '1.5'), '-i', 'anullsrc=r=16000:cl=mono',
+            '-re', '-i', identifier, '-re', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono',
+            '-filter_complex', '[0:a][1:a][2:a]concat=n=3:v=0:a=1,aresample=16000', '-ac', '1', '-f', 's16le', '-']
     if scheme == 'pulse':
         if identifier not in pulse_inputs() or identifier.endswith('.monitor'):
             raise ValueError('所選 WSL 麥克風已離線，請重新掃描')

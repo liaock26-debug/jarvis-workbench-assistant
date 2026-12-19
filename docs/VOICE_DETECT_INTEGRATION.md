@@ -2,6 +2,24 @@
 
 主控台「正式節點」中的「正式聲紋與方向辨識（組員節點）」管理 `/speaker_identity`。Windows worker 使用 WeSpeaker 比對聲紋 profile 並估計工作區，Ubuntu-D 將結果送給主控台與 Jarvis。此工作區使用 [voice-detect 的 bee7036](https://github.com/wdps100397-lang/voice-detect/commit/bee7036)。
 
+## 雙麥克風一鍵啟動（期末示範用，`--voiceprint`）
+
+不經主控台、直接用組員的雙麥克風設定（`voice-detect/config/live_two_mic.json`）把聲紋接進 Jarvis。`voice-detect` 放在本專案的同層資料夾（`Final_Project/voice-detect`）。
+
+1. **第一次**：在 voice-detect 完成 `setup-demo`（配對左右麥、校準、註冊 `U_A`、`U_B`）。聲紋節點第一次啟動時會自動 `colcon build` 到 `voice-detect/runs/ros_install`。
+2. **Windows 音效設定（每台電腦做一次，啟動前確認）**：
+   - 「設定 → 系統 → 音效 → 輸入」把**預設錄音裝置設為內建「Microphone Array (Realtek)」**。Jarvis 的喚醒詞與語音辨識使用 WSLg 的 `RDPSource`，也就是 Windows 預設錄音裝置。
+   - 兩支「USBAudio2.0」**不要設成預設裝置**，也不要在其他程式開啟；聲紋節點以 WASAPI 獨佔模式同時使用這兩支（獨佔才能拿到未經系統 AGC／音效處理的原始音量，左右判斷依此校準）。
+   - 「裝置內容 → 進階」保持勾選「允許應用程式取得此裝置的獨佔控制權」（Windows 預設即勾選）。
+3. **啟動**（WSL）：`bash scripts/run_demo.sh start --voiceprint`；Windows：`scripts\run_demo.cmd voiceprint`（前景，開瀏覽器）或 `scripts\run_demo.cmd start --voiceprint`。啟動內容 = 文字模式的全部節點 + 雙麥克風聲紋節點（同一個 `ROS_DOMAIN_ID=88`）+ Jarvis 以聲紋身分（`speaker_source=auto`）執行，`PROJECT_A_VOICE_DETECT_DIR` 自動指向同層的 voice-detect。
+4. **停止／狀態／日誌**：`bash scripts/run_demo.sh stop|status|logs`（含聲紋節點，日誌在 `~/project_a_build/run/voiceprint.log`）。重新註冊聲紋後只重啟聲紋節點：`bash scripts/run_demo.sh speaker-node restart`。不加 `--voiceprint` 時與原本的文字模式完全相同。
+
+為什麼不讓 Jarvis 共用一支 USB 麥克風：改用共享模式（`"capture_mode": "shared"`）時 Windows 會先套用 AGC／音效處理，兩支的音量差就不再可靠，而且聲紋節點與 Jarvis 互相影響裝置格式。內建陣列離講者較遠，但 Jarvis 只需要聽清楚指令；若現場收音太小聲，可在 Jarvis 頁「麥克風」改選其他 Windows 裝置（`wasapi:<編號>`，不可選兩支 USB）。
+
+畫面：示範頁 `http://localhost:8767/demo` 自動跟隨正在語音對話的 session（`/api/active-session`）。`GET /api/state?session_id=…` 的 `speaker_observation` 即時提供「目前講者與站位」：`user_id`（`U_A`／`U_B`，未確認為空字串）、`status`（`recognized`／`unknown`／`unavailable`）、`location`（`A`／`B`）與 `delivery_location`（`Place_L`／`Place_R`）；`speaker_diagnostics` 另含分數與門檻。每一輪的結果在 `turns[i].actor` 與 `turns[i].speaker_context`。
+
+無麥克風回歸測試：`bash scripts/voiceprint_e2e.sh`（約 4 分鐘，呼叫 Gemini 2–3 次）。它在 `ROS_DOMAIN_ID=89`、埠 8775/8777/8778 另起一套隔離堆疊，不影響正在運行的示範；聲紋節點以虛擬收音重播 `voice-detect/runs/20261124_speaker_test` 的兩位講者錄音（左右聲道依站位調整音量），Jarvis 經 `PROJECT_A_VOICE_TEST` 掛鉤聽 `~/voice_test_wavs/wake_then_cmd.wav`，聲音輸出到 null sink `silent`。檢查講者 U_A（A 區）、切換為 U_B（B 區）、未註冊聲音被拒。
+
 ## 本機設定
 
 此工作區已將組員專案放在 `D:\Robotics\voice-detect`，安裝 Windows Python 環境並建置 ROS 套件。另一台電腦可從上游取得同一版本，在 Windows 執行 `setup.cmd`，再在 Ubuntu-D 建置。

@@ -15,7 +15,7 @@ from project_a_arm_node.protocol import (
     PICK_ALLOWED_LOCATIONS, PLACE_ALLOWED_LOCATIONS, STORAGE_SLOTS, VALID_LOCATIONS, migrate_inventory_positions,
 )
 from project_a_arm_node.workbench_db import (
-    STORAGE_ZONE_COLUMN, create_tables, ensure_locations, seed_objects, seed_workbench,
+    STORAGE_ZONE_COLUMN, create_tables, create_vision_table, ensure_locations, seed_objects, seed_workbench,
 )
 from project_a_llm.workbench_layout import (
     DELIVERY_GROUP, DELIVERY_LOCATIONS, DEMO_OBJECTS, DEMO_USERS, LOCATION_PATTERN,
@@ -72,11 +72,18 @@ def split_items(item: str) -> list[str]:
     return [p for p in parts if p]
 
 
+# Spoken lead-ins such as 「那把立可帶拿到桌面」「好，再把筆放回去」 are not part of the item name.
+# 「那個」「那支筆」 keep their 那: it is a determiner there, not a lead-in.
+LEADING_FILLER = (r"(?:(?:那(?:麼|就)?(?![個些邊裡支枝盒瓶條塊捲卷台])|嗯+|呃|欸|喔|好(?:的|啊|吧)?|然後|接著|再來|再|順便|現在|麻煩你?)"
+                  r"[，,]?)*")
+
+
 def storage_command(text):
     """Recognize explicit home rules before model interpretation."""
     phrase = re.sub(r"\s+", "", text).rstrip("。！")
     location = f"((?i:{LOCATION_PATTERN}))"
-    item = r"(?:我想要|我想)?(?:請)?(?:幫我)?(?:把|將)?(?P<item>[^，。？！?]+?)"
+    # 「以後我的筆的預設位置改成 A3」: a leading time word is not part of the item name.
+    item = LEADING_FILLER + r"(?:以後|之後|今後|從現在(?:開始|起)|從今天(?:開始|起))?(?:就)?(?:我想要|我想)?(?:請)?(?:幫我)?(?:把|將)?(?P<item>[^，。？！?]+?)"
     rule = r"(?:預設|默認|默认)?(?:儲存|收納|歸位|預設)(?:位置|位子|儲位|格)"
     change = r"(?:更新|修改|更改|設定|改設|改)(?:成|為|到)"
     forms = [item + r"的?" + rule + change + location,
@@ -162,7 +169,7 @@ def robot_control_command(text):
 
 def pickup_command(text):
     phrase = re.sub(r"\s+", "", text).rstrip("。！")
-    prefix = r"(?:我想要|我想|我要)?(?:請)?(?:幫我)?(?:從" + STORAGE_PATTERN + r")?(?:拿取|拿一下|拿)"
+    prefix = LEADING_FILLER + r"(?:我想要|我想|我要)?(?:請)?(?:幫我)?(?:從" + STORAGE_PATTERN + r")?(?:拿取|拿一下|拿)"
     target = rf"(?:送|放|拿|移)?(?:去|到|至)((?i:{LOCATION_PATTERN}))(?:交付)?"
     match = re.fullmatch(prefix + r"(我的)?([^，。？！?]+?)(?:[，,]?" + target + r")?", phrase)
     if not match:
@@ -296,7 +303,138 @@ def rows(cursor):
     return [dict(row) for row in cursor]
 
 
+# ---- objects registered from a desk photo ---------------------------------------------------
+REGISTER_PREFIX = "N"
+# Item names must survive split_items() and the fast-path parsers, so connectives are dropped.
+NAME_BREAKERS = re.compile(r"以及|和|跟|與|及|的|、|，|,")
+PRONOUN_NAMES = ("它", "這個", "那個", "東西")
+HINT_KEYS = ("name_en", "xy_mm", "yaw_deg", "width_mm")
+
+
+def registered_name(raw):
+    """A short, parser-safe Chinese item name for an object seen by the camera."""
+    name = re.sub(r"\s+", "", traditional(str(raw or ""))).removeprefix("我的")
+    name = NAME_BREAKERS.sub("", re.sub(r"[^\w\u3400-\u9fff]", "", name)).strip("_")[:12]
+    if not name or name in PRONOUN_NAMES or name.isdigit() or re.fullmatch(r"[A-Za-z]+\d+", name):
+        return "物品"
+    return name
+
+
+def _number(value, low, high):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high:
+        return None
+    return float(value)
+
+
+def _pair(value, low=-1e5, high=1e5):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    pair = [_number(v, low, high) for v in value]
+    return None if None in pair else pair
+
+
+def register(db, command, text, actor):
+    """Insert an object seen on the desk as belonging to the identified speaker.
+
+    ``text`` carries the vision hints as a JSON object (the Inventory service has no other field
+    for them). The new item starts on the desk; its home is the first free slot of the owner's own
+    zone, or none when the zone is full or the item cannot be grasped.
+    """
+    if not actor or actor in ("UNKNOWN", RETIRED_USER_ID):
+        raise ValueError("只有已確認身分的使用者才能登記新物品。")
+    try:
+        hints = json.loads(text or "{}")
+    except ValueError as error:
+        raise ValueError("登記資料格式錯誤。") from error
+    if not isinstance(hints, dict):
+        raise ValueError("登記資料格式錯誤。")
+    db.execute("BEGIN IMMEDIATE")
+    create_vision_table(db)
+    owner = db.execute("SELECT user_id, storage_zone FROM users WHERE user_id=?", (actor,)).fetchone()
+    if owner is None:
+        raise ValueError("只有已確認身分的使用者才能登記新物品。")
+    base = registered_name(command.get("item") or hints.get("name"))
+    taken_names = {r[0] for r in db.execute("SELECT name FROM objects WHERE owner=?", (actor,))}
+    name, number = base, 1
+    while name in taken_names:
+        number += 1
+        name = f"{base}{number}"
+    ids = [r[0] for r in db.execute("SELECT object_id FROM objects UNION SELECT object_id FROM object_vision")]
+    used = [int(m[1]) for m in (re.fullmatch(REGISTER_PREFIX + r"(\d+)", i or "") for i in ids) if m]
+    serial = max(used, default=0) + 1
+    while f"{REGISTER_PREFIX}{serial:02d}" in ids:
+        serial += 1
+    object_id = f"{REGISTER_PREFIX}{serial:02d}"
+    graspable = hints.get("graspable") if isinstance(hints.get("graspable"), bool) else None
+    home = None
+    if graspable and owner[1]:
+        busy = {r[0] for r in db.execute(
+            "SELECT location FROM objects UNION SELECT home_location FROM objects WHERE home_location IS NOT NULL")}
+        home = next((slot for slot in STORAGE_SLOTS
+                     if slot.startswith(owner[1]) and slot not in busy), None)
+    db.execute("INSERT INTO objects(object_id, name, owner, location, home_location) VALUES (?, ?, ?, ?, ?)",
+               (object_id, name, actor, WORKTOP, home))
+    xy, center, size = _pair(hints.get("xy_mm")), _pair(hints.get("center_px")), _pair(hints.get("size_px"))
+    db.execute("INSERT OR REPLACE INTO object_vision VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (
+        object_id, str(hints.get("name_en") or "")[:64] or None, str(hints.get("color") or "")[:16] or None,
+        json.dumps(xy) if xy else None, _number(hints.get("yaw_deg"), -360, 360),
+        _number(hints.get("width_mm"), 0, 1000), None if graspable is None else int(graspable),
+        json.dumps(center) if center else None, json.dumps(size) if size else None,
+        _number(hints.get("confidence"), 0, 1), _number(hints.get("seen_at"), 0, 1e12), actor))
+    return dict(registered=True, object_id=object_id, name=name, requested_name=base, owner=actor,
+                location=WORKTOP, home_location=home, graspable=graspable,
+                zone_full=bool(graspable and owner[1] and home is None))
+
+
+def vision_hints(db):
+    """Registered objects with their stored vision hints (read-only)."""
+    try:
+        found = rows(db.execute("""SELECT o.object_id, o.name, o.owner, o.location, o.home_location, v.*
+            FROM object_vision v JOIN objects o ON o.object_id=v.object_id ORDER BY o.object_id"""))
+    except sqlite3.OperationalError:
+        return []
+    for row in found:
+        for key in ("xy_mm", "center_px", "size_px"):
+            row[key] = json.loads(row[key]) if row.get(key) else None
+        row["graspable"] = None if row.get("graspable") is None else bool(row["graspable"])
+    return found
+
+
+def arm_hints(db, object_ids=None):
+    """object_id -> the optional v1 ``hints`` for objects the arm was never taught."""
+    result = {}
+    for row in vision_hints(db):
+        if object_ids is not None and row["object_id"] not in object_ids:
+            continue
+        hint = {key: row.get(key) for key in HINT_KEYS if row.get(key) is not None}
+        if hint:
+            result[row["object_id"]] = hint
+    return result
+
+
+def attach_hints(db, out):
+    """Add vision hints to arm tasks and store requests for registered objects (no-op otherwise)."""
+    hints = arm_hints(db)
+    if not hints:
+        return out
+    for task in out.get("tasks") or []:
+        if task.get("object_id") in hints:
+            task["hints"] = hints[task["object_id"]]
+    store = out.get("store_request")
+    if store is not None:
+        ids = store.get("object_ids") or [
+            r[0] for r in db.execute("SELECT object_id FROM objects WHERE location=?", (WORKTOP,))]
+        chosen = {oid: hints[oid] for oid in ids if oid in hints}
+        if chosen:
+            store["hints"] = chosen
+    return out
+
+
 def execute(db, command, text, actor):
+    if command.get("action") == "register":
+        return register(db, command, text, actor)
+    if command.get("action") == "vision_hints":
+        return {"objects": vision_hints(db)}
     text = traditional(text)
     command = {**command, **{key: traditional(command[key]) for key in ("item", "location", "person")}}
     action = command["action"]
@@ -405,10 +543,14 @@ def execute(db, command, text, actor):
             raise ValueError("請說明唯一的物品名稱或編號。")
         tasks = []
         store_ids = []
+        homeless = []  # desk items with no home slot (e.g. registered but not graspable): left on the desk
         for obj in objects:
             if action == "tidy" and obj["location"] != WORKTOP:
                 continue
             home = obj["home_location"]
+            if action == "tidy" and not home:
+                homeless.append(dict(object_id=obj["object_id"], name=obj["name"]))
+                continue
             if action == "grab":
                 if obj["location"].strip().upper() in ("", "UNKNOWN", "未知"):
                     return {"clarification": "物品位置未知，請先確認位置。"}
@@ -483,9 +625,19 @@ def execute(db, command, text, actor):
                 "command": "store",
                 "object_ids": [o["object_id"] for o in objects] if person else [],
             }
+            if person:
+                out["scope"] = "owner_only"
+                out["left_for_others"] = rows(db.execute(
+                    """SELECT o.object_id, o.name, u.name AS owner_name FROM objects o
+                       JOIN users u ON u.user_id=o.owner
+                       WHERE o.location=? AND o.owner NOT IN (SELECT user_id FROM users
+                             WHERE user_id=? OR name=?) ORDER BY o.object_id""",
+                    (WORKTOP, person, person)))
         elif store_ids:
             out["store_request"] = {"command": "store", "object_ids": store_ids}
-        return out
+        if homeless:
+            out["left_without_home"] = homeless
+        return attach_hints(db, out)
     if action == "move":
         if len(objects) != 1:
             raise ValueError("找不到唯一物品，請指定正確的物品 ID。")

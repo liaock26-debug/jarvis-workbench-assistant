@@ -1,0 +1,6 @@
+{"type": "desk_homography", "version": 1,
+ "pixels": [[0, 0], [1280, 0], [1280, 960], [0, 960]],
+ "table_mm": [[650, 320], [650, -320], [170, -320], [170, 320]],
+ "image_size": [1280, 960],
+ "affine": [[0.0, -0.5, 650.0], [-0.5, 0.0, 320.0]],
+ "note": "Scenario fixture only (0.5 mm/px; robot X = 650 - 0.5*y_px, Y = 320 - 0.5*x_px; image centre = robot (410, 0) mm), per docs/VISION_HANDOFF.md section 4. Not a real camera calibration. 'affine' is read only by the desk_scan stand-in."}

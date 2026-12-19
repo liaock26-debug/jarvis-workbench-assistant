@@ -1,0 +1,1002 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>智慧工作台助理 · 協調者模式 · 展示看板</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1320;--panel:#131f31;--panel2:#0f1a2a;--line:#2b3b52;--text:#e8eef8;--muted:#9fb0c8;
+--A:#38bdf8;--Ad:rgba(56,189,248,.16);--B:#c084fc;--Bd:rgba(192,132,252,.16);--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--acc:#2dd4bf;
+font-family:system-ui,"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;font-size:clamp(13px,1.02vw,21px)}
+*{box-sizing:border-box}html,body{height:100%}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;grid-template-columns:minmax(0,1fr);overflow:hidden}
+button,input,select{font:inherit;color:inherit;background:#1b2b42;border:1px solid #3d5272;border-radius:.45rem;padding:.35rem .7rem}
+button{cursor:pointer}button:hover{border-color:#6b8fbf}button:disabled{opacity:.45;cursor:default}
+.muted{color:var(--muted)}
+/* header */
+header{display:flex;align-items:center;gap:1rem;padding:.55rem 1.1rem;border-bottom:1px solid var(--line);background:#0e1828;overflow:hidden}
+header>.chip{min-width:0;overflow:hidden}
+header h1{font-size:1.5rem;margin:0;white-space:nowrap;letter-spacing:.03em}
+header h1 small{font-size:.75rem;color:var(--muted);font-weight:400;margin-left:.6rem}
+.hgrow{flex:1}
+.chip{display:inline-flex;align-items:center;gap:.4rem;border-radius:2rem;padding:.3rem .85rem;background:#1a2a40;border:1px solid #33496a;white-space:nowrap;font-size:.95rem;transition:background .3s,border-color .3s}
+.chip b{font-weight:700}
+.chip.ok{border-color:#1f8f5a;background:#0f2a20}.chip.warn{border-color:var(--warn);background:#33240b;color:#ffd58a}
+.chip.bad{border-color:var(--bad);background:#3a1216;color:#ffb4b4;animation:pulseBad 1.4s infinite}
+.chip.busy{border-color:var(--acc);background:#0d2a2b}
+.dot{width:.65rem;height:.65rem;border-radius:50%;background:var(--ok);display:inline-block}.dot.off{background:var(--bad)}
+.prog{width:4.5rem;height:.4rem;background:#24364f;border-radius:1rem;overflow:hidden;display:inline-block}.prog i{display:block;height:100%;background:var(--acc);transition:width .3s}
+.hbtn{font-size:.85rem;padding:.3rem .6rem;white-space:nowrap}
+#brainName{display:inline-block;max-width:18rem;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom}
+header h1{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#offline{display:none;position:fixed;top:4.2rem;left:50%;transform:translateX(-50%);z-index:60;background:#3a1216;border:1px solid var(--bad);color:#ffd0d0;padding:.5rem 1.2rem;border-radius:.6rem}
+#offline.show{display:block}
+#voiceWarn{display:none;background:#33240b;border-bottom:1px solid var(--warn);color:#ffe2a8;padding:.35rem 1.1rem;font-size:.9rem}
+#voiceWarn.show{display:block}
+/* live voice bar */
+#vbar{display:flex;align-items:center;gap:.8rem;padding:.45rem 1.1rem;border-bottom:1px solid var(--line);background:#0c1626;min-height:3.4rem}
+.vmain{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:.45rem .8rem}
+.vctl{display:flex;align-items:center;gap:.5rem;margin-left:auto;flex:none}
+/* big five-state label: 待機 / 聆聽 / 思考 / 說話 / 手臂動作中 */
+#vstate{--sc:#94a3b8;--sb:#162133;display:flex;flex-direction:column;align-items:center;justify-content:center;flex:none;min-width:11.5rem;padding:.25rem 1.1rem .3rem;border-radius:1rem;border:2px solid var(--sc);background:var(--sb);line-height:1.15;transition:background .25s,border-color .25s}
+#vbig{display:flex;align-items:center;gap:.45rem;font-size:2.05rem;font-weight:800;letter-spacing:.14em;color:var(--sc);white-space:nowrap}
+#vphase{font-size:.8rem;color:var(--muted);white-space:nowrap;max-width:17rem;overflow:hidden;text-overflow:ellipsis}
+#vphase.err{color:#ffb4b4}
+#vstate.listen{--sc:#22c55e;--sb:#0f2a20}
+#vstate.think{--sc:#2dd4bf;--sb:#0d2a2b;animation:stGlow 1.6s infinite}
+#vstate.speak{--sc:#facc15;--sb:#2b2408;animation:stGlow 1.1s infinite}
+#vstate.arm{--sc:#fb923c;--sb:#3a1f0c;animation:stGlow .9s infinite}
+.recdot{width:.8rem;height:.8rem;border-radius:50%;background:var(--bad);box-shadow:0 0 10px var(--bad);animation:blink 1s steps(2) infinite;flex:none}
+/* who is speaking */
+#vspk{display:inline-flex;align-items:center;gap:.4rem;flex:none;max-width:28rem;overflow:hidden;border-radius:2rem;padding:.35rem 1rem;border:2px solid #33496a;background:#1a2a40;white-space:nowrap;font-size:1.2rem;transition:background .25s,border-color .25s}
+#vspk .sw{font-weight:800}#vspk .sd{font-variant-numeric:tabular-nums}
+#vspk .ssrc{font-size:.7rem;padding:.05rem .45rem;border-radius:.4rem;background:#24364f;color:var(--muted)}
+#vspk.A{border-color:var(--A);background:var(--Ad)}#vspk.A .sw{color:var(--A)}
+#vspk.B{border-color:var(--B);background:var(--Bd)}#vspk.B .sw{color:var(--B)}
+#vspk.unk{color:var(--muted);border-color:#4a5a70}
+#vspk.off{color:var(--muted);border-style:dashed;font-size:.95rem}
+#vpre{font-size:.8rem;white-space:nowrap;padding:.1rem .55rem;border-radius:.5rem;border:1px solid #33496a;color:var(--muted)}
+#vpre.ready{color:#a7f3c7;border-color:#1f8f5a}#vpre.failed{color:#ffb4b4;border-color:var(--bad)}
+/* per-turn latency bar (under each Jarvis bubble) */
+.lat{width:min(92%,24rem);margin:.3rem .15rem 0;font-size:.78rem;color:var(--muted);cursor:help}
+.ltrack{position:relative}
+.lbar{display:flex;height:.7rem;border-radius:.35rem;background:#1a2638;overflow:hidden}
+.lseg{height:100%;min-width:2px}
+.lseg.ep,.lsw.ep{background:#64748b}.lseg.asr,.lsw.asr{background:#2dd4bf}.lseg.mdl,.lsw.mdl{background:#818cf8}
+.lseg.tool,.lsw.tool{background:#fb923c}.lseg.oth,.lsw.oth{background:#33465f}
+.lmark{position:absolute;top:-.22rem;bottom:-.22rem;width:2px;background:#fff;border-radius:1px}
+.lmeta{display:flex;flex-wrap:wrap;align-items:center;gap:.25rem .55rem;margin-top:.22rem}
+.lmeta b{color:var(--text);font-variant-numeric:tabular-nums}
+.lb{font-weight:700;padding:0 .4rem;border-radius:.4rem;border:1px solid;white-space:nowrap}
+.lb.tpl{color:#fde68a;border-color:#b98a12;background:#2e2408}.lb.early{color:#a5f3fc;border-color:#0e7490;background:#082a33}.lb.hedge{color:#ddd6fe;border-color:#6d5bd0;background:#1d1640}
+.lnums{display:flex;flex-wrap:wrap;gap:.1rem .6rem;margin-top:.12rem;font-variant-numeric:tabular-nums}
+.lsw{display:inline-block;width:.6rem;height:.6rem;border-radius:.15rem;margin-right:.2rem;vertical-align:-.05rem}
+/* projector mode: hide debug detail, enlarge type ~1.25x */
+html.proj{font-size:clamp(16px,1.275vw,26px)}
+html.proj .bottom,html.proj #drawer,html.proj #vmic,html.proj #vwho,html.proj #vdb,html.proj #lat,html.proj .lnums,html.proj header h1 small{display:none!important}
+html.proj #vbig{font-size:2.5rem}html.proj #brainName{max-width:11rem}html.proj header h1{font-size:1.3rem}html.proj #vtext{font-size:1.55rem}html.proj #vspk{font-size:1.35rem}
+html.proj main{grid-template-columns:minmax(0,1.12fr) minmax(0,.76fr) minmax(0,1.12fr)}
+#projBtn.on{background:#166a66;border-color:var(--acc);font-weight:700}
+.meter{position:relative;width:10rem;height:1.05rem;background:#1a2638;border:1px solid #33496a;border-radius:.5rem;overflow:hidden;flex:none}
+.meter i{position:absolute;left:0;top:0;bottom:0;width:0;background:linear-gradient(90deg,#1f8f5a,#22c55e 60%,#f59e0b 85%,#ef4444);transition:width .12s linear}
+.meter b{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;opacity:.85}
+.meter.stale i{background:#4a5a70}
+#vdb{width:4.6rem;font-variant-numeric:tabular-nums;color:var(--muted);font-size:.85rem;flex:none}
+#vtext{flex:1 1 16rem;min-width:12rem;font-size:1.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#vtext .partial{color:#cfe3ff;font-style:italic}#vtext .final{color:#fff;font-weight:600}#vtext .hint{color:var(--muted);font-size:1rem}
+#vwake{font-size:.85rem;color:var(--muted);white-space:nowrap}#vwake.hit{color:#ffe08a}
+#vbar select{max-width:15rem;font-size:.85rem;padding:.25rem .4rem}
+.armbtn{margin-left:.3rem}.armbtn.stop{background:#b3261e;border-color:#ff6b5e;color:#fff;font-weight:700}
+.armbtn kbd{font:inherit;font-size:.7em;opacity:.8;border:1px solid currentColor;border-radius:.25rem;padding:0 .25rem;margin-left:.2rem}
+#vtalk{background:#7a1f2b;border-color:#c0394b;font-weight:700}#vtalk:disabled{background:#1b2b42;border-color:#3d5272}
+/* main */
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.92fr) minmax(0,1fr);gap:.8rem;padding:.75rem;min-height:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:.9rem;min-height:0;display:flex;flex-direction:column}
+.ph{display:flex;align-items:center;gap:.6rem;padding:.6rem .9rem;border-bottom:1px solid var(--line)}
+.ph h2{font-size:1.15rem;margin:0;white-space:nowrap}
+/* user columns */
+.user{position:relative;transition:box-shadow .4s,border-color .4s}
+.user .ph h2{font-size:1.55rem}
+.user.A{--c:var(--A);--cd:var(--Ad)}.user.B{--c:var(--B);--cd:var(--Bd)}
+.user .ph{border-bottom:2px solid var(--c);background:linear-gradient(90deg,var(--cd),transparent)}
+.avatar{width:2.3rem;height:2.3rem;border-radius:50%;background:var(--c);color:#06101c;display:grid;place-items:center;font-weight:800;font-size:1.2rem;flex:none}
+.mem{font-size:.95rem;padding:.2rem .7rem;border-radius:1rem;background:#0d1828;border:1px solid var(--c);color:var(--c);white-space:nowrap;transition:transform .3s}
+.mem.bump{animation:bump .9s}
+.pres{font-size:.85rem;padding:.2rem .65rem;border-radius:1rem;white-space:nowrap;border:1px solid #3d5272;cursor:pointer}
+.pres.here{background:#0f2a20;border-color:#1f8f5a;color:#a7f3c7}.pres.away{background:#2a1a1d;border-color:#7f3b45;color:#ffb8c0}
+.pres.just{background:#14402b;border-color:var(--ok);color:#d6ffe6;animation:glowOk 1.6s infinite}
+.pres.never{color:var(--muted)}
+.livetag{display:none;margin-left:auto;font-weight:700;color:var(--c);white-space:nowrap}
+.user.live{border-color:var(--c);box-shadow:0 0 0 3px var(--c),0 0 36px 6px var(--cd);animation:liveGlow 1.6s ease-in-out infinite}
+.user.live .livetag{display:inline}
+.user.flash{animation:flash 1.2s 2}
+.asked{display:none;margin:.5rem .8rem 0;padding:.5rem .8rem;border-radius:.6rem;background:#33240b;border:1px solid var(--warn);color:#ffe2a8;font-size:1rem;animation:glowWarn 1.6s infinite}
+.asked.show{display:block}
+.feed{flex:1;overflow-y:auto;padding:.7rem .9rem 1rem;scroll-behavior:smooth;min-height:0}
+.empty{color:var(--muted);text-align:center;margin-top:2rem;font-size:1rem;line-height:1.7;white-space:pre-line}
+.msg{margin:.55rem 0;display:flex;flex-direction:column;animation:enter .35s ease-out}
+.msg .who{font-size:.75rem;color:var(--muted);margin:0 .4rem .15rem}
+.bub{max-width:92%;padding:.55rem .85rem;border-radius:.9rem;line-height:1.5;font-size:1.18rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg.u{align-items:flex-end}.msg.u .bub{background:var(--cd);border:1px solid var(--c);border-bottom-right-radius:.2rem}
+.msg.r .bub{background:#1a283d;border:1px solid #314766;border-bottom-left-radius:.2rem}
+.msg.r.stream .bub::after{content:"▍";color:var(--acc);animation:blink 1s steps(2) infinite;margin-left:.1rem}
+.msg.r.wait .bub{color:var(--muted);font-style:italic}
+.msg.e .bub{background:#3a1216;border:1px solid var(--bad);color:#ffc9c9}
+.msg.n .bub{background:#10292b;border:1px dashed var(--acc);color:#c8fff4;font-size:1.05rem}
+.tag{font-size:.7rem;padding:.05rem .4rem;border-radius:.3rem;background:#24364f;color:var(--muted);margin-left:.3rem}
+/* centre */
+.centre{display:grid;grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:.8rem;min-height:0}
+#reqs{flex:1;overflow-y:auto;padding:.6rem .8rem;min-height:0}
+.req{border:1px solid var(--line);border-radius:.75rem;background:var(--panel2);padding:.6rem .75rem;margin-bottom:.6rem;animation:enter .4s}
+.req.pending{border-color:var(--warn);box-shadow:0 0 18px rgba(245,158,11,.18)}
+.req.approved{border-color:#1f8f5a}.req.denied,.req.expired{border-color:#7f3b45}
+.req .title{font-size:1.1rem;font-weight:700;line-height:1.4}
+.req .title .a{color:var(--A)}.req .title .b{color:var(--B)}
+.req .time{font-size:.75rem;color:var(--muted);font-weight:400;margin-left:.4rem}
+.steps{display:flex;align-items:center;gap:.25rem;margin-top:.45rem;flex-wrap:wrap}
+.step{font-size:.88rem;padding:.2rem .55rem;border-radius:.5rem;background:#1b2b42;border:1px solid #33496a;color:var(--muted);white-space:nowrap}
+.step.done{color:var(--text);border-color:#3f6f9a;background:#16304a}
+.step.now{color:#fff;border-color:var(--warn);background:#4a330c;animation:glowWarn 1.4s infinite}
+.step.good{color:#d6ffe6;border-color:var(--ok);background:#14402b}
+.step.no{color:#ffd0d0;border-color:var(--bad);background:#3a1216}
+.arrow{color:#4f6687;font-size:.8rem}
+.grants{border-top:1px solid var(--line);padding:.5rem .8rem;display:flex;flex-direction:column;gap:.35rem}
+.grant{display:flex;align-items:center;gap:.6rem;font-size:.95rem}
+.grant .bar{flex:1;height:.45rem;background:#24364f;border-radius:1rem;overflow:hidden}.grant .bar i{display:block;height:100%;background:var(--ok)}
+.grant .t{font-variant-numeric:tabular-nums;min-width:3.6rem;text-align:right;color:#a7f3c7}
+/* phone */
+.phonewrap{display:flex;justify-content:center;padding:.5rem;flex:1;min-height:0}
+.phone{width:min(100%,26rem);border:3px solid #3d5272;border-radius:1.6rem;background:#0a111c;display:flex;flex-direction:column;overflow:hidden;min-height:0;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.phone .bar{display:flex;align-items:center;gap:.5rem;padding:.45rem .8rem;background:#1a2133;border-bottom:1px solid #2e3a52;font-size:.9rem}
+.phone .bar b{flex:1}
+.chan{font-size:.75rem;padding:.1rem .5rem;border-radius:.4rem;background:#5865f2;color:#fff}
+#outbox{flex:1;overflow-y:auto;padding:.5rem .6rem;min-height:0}
+.pm{margin:.45rem 0;animation:enter .35s}
+.pm .to{font-size:.72rem;color:var(--muted);margin-bottom:.1rem}
+.pm .pb{background:#232b45;border-radius:.8rem;border-top-left-radius:.2rem;padding:.45rem .7rem;font-size:1rem;line-height:1.45;overflow-wrap:anywhere}
+.pm.ask .pb{border:1px solid #5865f2}
+.pm.reply{text-align:right}.pm.reply .pb{display:inline-block;background:#1f5f3a;border-radius:.8rem;border-top-right-radius:.2rem}
+.pm.reply.no .pb{background:#6b1f27}
+.pact{display:flex;gap:.5rem;margin-top:.35rem}
+.pact button{flex:1;font-size:1.05rem;font-weight:700;padding:.45rem}
+.pact .yes{background:#166534;border-color:var(--ok)}.pact .nope{background:#7f1d1d;border-color:var(--bad)}
+.pnote{font-size:.72rem;color:var(--muted);text-align:center;padding:.25rem .5rem;border-top:1px solid #2e3a52}
+/* bottom: ticker + unknown */
+.bottom{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:.8rem;padding:0 .75rem .6rem;height:clamp(7rem,19vh,13rem)}
+#ticker{flex:1;overflow-y:auto;padding:.3rem .8rem;font-size:.98rem;min-height:0}
+.tk{border-bottom:1px solid #1e2c42}
+.tk summary{list-style:none;cursor:pointer;padding:.22rem 0;display:flex;gap:.6rem;align-items:baseline}
+.tk summary::-webkit-details-marker{display:none}
+.tk .ts{color:#6f84a3;font-variant-numeric:tabular-nums;font-size:.8rem;flex:none}
+.tk .ic{flex:none;width:1.4rem;text-align:center}
+.tk.new{animation:tkIn 1.6s ease-out}
+.tk.bad summary{color:#ffb4b4}.tk.warn summary{color:#ffd58a}.tk.good summary{color:#b9f6d2}.tk.perm summary{color:#ffd58a;font-weight:700}
+.tk pre{margin:.2rem 0 .5rem 2rem;font-size:.75rem;color:#b8d4ed;white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;overflow:auto;background:#0b1422;padding:.5rem;border-radius:.4rem}
+#unknown{flex:1;overflow-y:auto;padding:.4rem .7rem;font-size:.9rem;min-height:0}
+#unknown .uq{border-left:3px solid #64748b;padding:.2rem .5rem;margin:.3rem 0;color:#cbd5e1}
+/* toasts */
+#toasts{position:fixed;top:4.4rem;left:50%;transform:translateX(-50%);z-index:50;display:flex;flex-direction:column;gap:.5rem;align-items:center;pointer-events:none;width:min(62rem,92vw)}
+.toast{background:linear-gradient(135deg,#0f3b3a,#13243d);border:2px solid var(--acc);border-radius:1rem;padding:.75rem 1.3rem;font-size:1.45rem;font-weight:600;line-height:1.45;box-shadow:0 12px 40px rgba(0,0,0,.55),0 0 30px rgba(45,212,191,.35);animation:toastIn .45s cubic-bezier(.2,1.4,.4,1);display:flex;gap:.8rem;align-items:flex-start}
+.toast .tl{font-size:.8rem;color:#99f6e4;font-weight:400;white-space:nowrap;margin-top:.35rem}
+.toast.out{animation:toastOut .5s forwards}
+.toast.follow{font-size:1.05rem;padding:.45rem 1rem;border-color:#38bdf8;background:#0f2537}
+/* drawer */
+#drawer{border-top:1px solid var(--line);background:#0e1828}
+#drawer .dhead{display:flex;align-items:center;gap:.8rem;padding:.3rem 1rem;font-size:.85rem;color:var(--muted)}
+#drawer .dbody{display:none;padding:.2rem 1rem .6rem;gap:.5rem;flex-direction:column}
+#drawer.open .dbody{display:flex}
+.drow{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+#text{flex:1;min-width:14rem;font-size:1.1rem}
+.quick button{font-size:.9rem;padding:.3rem .6rem;background:#162338}
+.seg{display:inline-flex;border:1px solid #3d5272;border-radius:.45rem;overflow:hidden}
+.seg button{border:0;border-radius:0;background:#162338;padding:.35rem .75rem}
+.seg button.on{background:#166a66;color:#fff;font-weight:700}
+.seg button.on.sa{background:#0e5a80}.seg button.on.sb{background:#6b3a8f}
+#dstatus{font-size:.85rem}
+#dstatus.err{color:#ffb4b4}
+kbd{font-size:.72rem;border:1px solid #3d5272;border-radius:.25rem;padding:0 .3rem;color:var(--muted)}
+/* twin */
+#twin{display:none;position:fixed;right:1rem;bottom:4.5rem;width:38vw;height:42vh;min-width:280px;min-height:200px;max-width:95vw;max-height:85vh;z-index:40;resize:both;overflow:hidden;border:2px solid var(--acc);border-radius:.8rem;background:#101b25;box-shadow:0 12px 40px rgba(0,0,0,.6);flex-direction:column}
+#twin.show{display:flex}
+#twin .tb{display:flex;align-items:center;gap:.5rem;padding:.25rem .6rem;background:#132a33;font-size:.85rem;cursor:move;user-select:none}
+#twin .tb b{flex:1}
+#twin iframe{flex:1;border:0;width:100%;background:#101b25}
+@keyframes liveGlow{50%{box-shadow:0 0 0 3px var(--c),0 0 60px 14px var(--cd)}}
+@keyframes glowWarn{50%{box-shadow:0 0 16px rgba(245,158,11,.55)}}
+@keyframes glowOk{50%{box-shadow:0 0 14px rgba(34,197,94,.6)}}
+@keyframes pulseBad{50%{box-shadow:0 0 18px rgba(239,68,68,.7)}}
+@keyframes stGlow{50%{box-shadow:0 0 22px var(--sc)}}
+@keyframes flash{50%{box-shadow:0 0 0 4px var(--acc),0 0 40px 10px rgba(45,212,191,.35)}}
+@keyframes bump{30%{transform:scale(1.35)}}
+@keyframes blink{50%{opacity:0}}
+@keyframes enter{from{opacity:0;transform:translateY(8px)}}
+@keyframes tkIn{from{background:rgba(45,212,191,.22)}}
+@keyframes toastIn{from{opacity:0;transform:translateY(-24px) scale(.94)}}
+@keyframes toastOut{to{opacity:0;transform:translateY(-16px)}}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;animation-iteration-count:1!important}}
+</style></head>
+<body>
+<header>
+ <h1>智慧工作台助理 · 協調者模式<small>Jarvis 即時展示看板</small></h1>
+ <span class="hgrow"></span>
+ <span id="brain" class="chip" title="目前回應所用的模型（大腦）">🧠 <b>大腦</b> <span id="brainName">連線中…</span></span>
+ <span id="lat" class="chip" title="最近一次模型回應時間">⏱ 回應 <span id="latVal">—</span></span>
+ <span id="armChip" class="chip" title="機械手臂狀態">🦾 <span id="armText">手臂 —</span><span id="armProg" class="prog" hidden><i></i></span></span>
+ <span id="armCtl" hidden><button id="armStop" class="hbtn armbtn stop" title="立刻暫停手臂（快捷鍵 Esc）。現場吵雜、語音「停」可能聽不到時用這個">⏸ 暫停手臂 <kbd>Esc</kbd></button><button id="armResume" class="hbtn armbtn" title="從暫停處繼續">▶ 繼續</button><button id="armAbort" class="hbtn armbtn" title="放棄這次搬運，把手上的東西放回去">↩ 放棄</button></span>
+ <span id="notifChip" class="chip" title="物主不在現場時，借用請求送到哪裡">📱 <span id="notifText">通知 —</span></span>
+ <span class="chip" title="與後端連線狀態"><span id="conn" class="dot off"></span><span id="connText">連線中</span></span>
+ <button id="projBtn" class="hbtn" title="投影模式：隱藏除錯細節、放大字體（快捷鍵 P）">📽 投影模式</button>
+ <button id="twinBtn"class="hbtn" title="顯示 3D 數位分身（http://localhost:8768/）">🧊 數位分身</button>
+</header>
+<div id="vwrap">
+<div id="vbar">
+ <span id="vstate" class="idle"><span id="vbig"><span id="vrec" class="recdot" hidden title="錄音中"></span><span id="vbigText">💤 待機</span></span><span id="vphase">🎙 語音未啟動</span></span>
+ <span id="vspk" class="off" title="目前說話者">聲紋未啟用</span>
+ <div class="vmain">
+ <span class="meter" id="vmeter" title="麥克風即時音量；白線是「算作說話」的門檻"><i id="vlevel"></i><b id="vthr" style="left:40%"></b></span>
+ <span id="vdb">— dB</span>
+ <span id="vtext"><span class="hint">按「開始語音」後說「Jarvis」，或按「直接說」</span></span>
+ <span id="vpre" hidden></span>
+ <span id="vwake" title="喚醒詞被偵測到的次數">喚醒 0 次</span>
+ <span class="vctl">
+ <select id="vwho" title="語音輪次算誰說的：聲紋節點沒開時，可先固定成某位員工來測試">
+  <option value="">身分：聲紋／口頭</option><option value="U_A">身分：固定員工A</option><option value="U_B">身分：固定員工B</option></select>
+ <select id="vmic" title="Jarvis 用來聽的麥克風"><option value="">預設麥克風（RDPSource）</option></select>
+ <label style="white-space:nowrap;font-size:.85rem"><input type="checkbox" id="valways"> 免喚醒詞</label>
+ <button id="vstart" class="hbtn">▶ 開始語音</button>
+ <button id="vtalk" class="hbtn" title="不用說喚醒詞，直接開始聽（快捷鍵：空白鍵）。現場吵雜、叫不醒 Jarvis 時用這個">🎤 直接說 <kbd>␣</kbd></button>
+ <button id="vstop" class="hbtn">⏹ 停止</button>
+ </span>
+ </div>
+</div>
+<div id="voiceWarn">ℹ 語音對話在另一個會話進行中，本看板目前無法自動跟隨。可在下方「排練／控制」按「本頁啟用語音」，或移除網址中的 <b>?sid=</b>。</div>
+</div>
+<div id="offline">⚠ 後端連線中斷，持續重試中…</div>
+<main>
+ <section class="panel user A" id="colA" data-uid="U_A">
+  <div class="ph"><span class="avatar">A</span><h2>員工A</h2><span class="mem" id="memA">記憶 0 輪</span><span class="pres never" id="presA" title="點擊切換在場／離開">未出現</span><span class="livetag" id="liveA">🎙 說話中</span></div>
+  <div class="asked" id="askedA"></div>
+  <div class="feed" id="feedA"><div class="empty">尚未有對話<br>員工A 的對話只會出現在這一欄</div></div>
+ </section>
+ <div class="centre">
+  <section class="panel">
+   <div class="ph"><h2>🤝 協調中心</h2><span class="muted" style="font-size:.85rem">跨使用者借用 · 物主授權</span></div>
+   <div id="reqs"><div class="empty">目前沒有借用請求<br>例：員工A 說「把立可帶拿到桌面」</div></div>
+   <div class="grants" id="grants" hidden></div>
+  </section>
+  <section class="panel">
+   <div class="phonewrap"><div class="phone">
+    <div class="bar">📱 <b>模擬手機 · 物主收到的訊息</b><span class="chan" id="chan">mock</span></div>
+    <div id="outbox"><div class="empty" style="font-size:.9rem">物主不在現場時，<br>機器人會把詢問傳到這裡</div></div>
+    <div class="pnote" id="pnote">此面板代替 Discord：按 ✅／❌ 等同物主在手機上回覆</div>
+   </div></div>
+  </section>
+ </div>
+ <section class="panel user B" id="colB" data-uid="U_B">
+  <div class="ph"><span class="avatar">B</span><h2>員工B</h2><span class="mem" id="memB">記憶 0 輪</span><span class="pres never" id="presB" title="點擊切換在場／離開">未出現</span><span class="livetag" id="liveB">🎙 說話中</span></div>
+  <div class="asked" id="askedB"></div>
+  <div class="feed" id="feedB"><div class="empty">尚未有對話<br>員工B 的對話只會出現在這一欄</div></div>
+ </section>
+</main>
+<div class="bottom">
+ <section class="panel"><div class="ph" style="padding:.35rem .9rem"><h2 style="font-size:1rem">⚙ 工具與手臂動態</h2><span class="muted" style="font-size:.8rem">點一行可看原始資料</span></div><div id="ticker"></div></section>
+ <section class="panel"><div class="ph" style="padding:.35rem .9rem"><h2 style="font-size:1rem">❔ 未知聲音</h2><span class="muted" style="font-size:.8rem">未辨識身分</span></div><div id="unknown"><div class="muted" style="font-size:.85rem">（無）</div></div></section>
+</div>
+<div id="drawer">
+ <div class="dhead"><button id="drawerBtn" class="hbtn">▲ 排練／控制</button><span>打字代替聲紋：選說話者再輸入 <kbd>F2</kbd> 開關 · <kbd>Alt</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> 換說話者</span><span class="hgrow"></span><span id="sidText" class="muted"></span></div>
+ <div class="dbody">
+  <div class="drow">
+   <span class="muted">說話者</span>
+   <span class="seg" id="spk"><button data-v="U_A" class="on sa">員工A</button><button data-v="U_B" class="sb">員工B</button><button data-v="">未知聲音</button></span>
+   <span class="muted">聲音方向</span>
+   <span class="seg" id="side"><button data-v="A" class="on">左(A)</button><button data-v="B">右(B)</button><button data-v="">未指定</button></span>
+   <input id="text" maxlength="2000" placeholder="輸入要說的話，Enter 送出" autocomplete="off">
+   <button id="send" style="background:#166a66;font-weight:700">送出</button>
+  </div>
+  <div class="drow quick" id="quick"></div>
+  <div class="drow" style="font-size:.85rem">
+   <button id="voiceOn" class="hbtn">🎙 本頁啟用語音</button><button id="voiceOff" class="hbtn">⏹ 關閉語音</button>
+   <label><input type="checkbox" id="always"> 免喚醒詞</label>
+   <span id="voiceState" class="muted"></span>
+   <span class="hgrow"></span>
+   <button id="newSess" class="hbtn" title="開新會話：清空兩位使用者的對話記憶">↺ 重新開始（清空記憶）</button>
+   <span id="dstatus" class="muted"></span>
+  </div>
+ </div>
+</div>
+<div id="toasts"></div>
+<div id="twin"><div class="tb" id="twinBar">🧊 <b>3D 數位分身（拖曳標題移動，右下角調整大小）</b><button id="twinReload" class="hbtn">重新載入</button><button id="twinClose" class="hbtn">✕</button></div></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+const USERS={U_A:'員工A',U_B:'員工B'};
+const uname=u=>u?(USERS[u]||u):'未知聲音';
+const COL={U_A:'A',U_B:'B'};
+const ARM_STATE={IDLE:'待命',BUSY:'執行中',PAUSED:'暫停',FAULT:'故障',ESTOP:'急停',OFFLINE:'離線'};
+const ARM_PHASE={IDLE:'待命',VERIFYING_SOURCE:'確認物品位置',APPROACHING_SOURCE:'移向物品',DESCENDING_PICK:'下降夾取',GRASPING:'夾取中',
+ VERIFYING_GRASP:'確認夾穩',LIFTING:'抬起',MOVING_TO_TARGET:'移向目標',DESCENDING_PLACE:'下降放置',RELEASING:'放開',VERIFYING_PLACE:'確認放好',
+ RETREATING:'退回',HOMING:'回待命點',SCANNING_WORKTOP:'掃描桌面',PAUSED:'暫停',ESTOP:'急停'};
+const ACTION={pick:'拿取',grab:'拿取',place:'搬到',restore:'放回原位',tidy:'清理桌面',set_home:'改預設位置',move:'登記位置',objects:'查詢物品',
+ users:'查詢使用者',presence_update:'更新在場狀態',desk_scan:'拍照看桌面',photo:'移到拍照點拍照',permission_reply:'回覆借用',home:'回待命點',stop:'暫停手臂',resume:'繼續',abort:'放棄並放回',
+ handover:'交付',store:'收納',query:'查詢'};
+const LOC={Place_L:'左交付區',Place_R:'右交付區',Workbrench:'桌面'};
+const loc=x=>LOC[x]||x||'';
+const EXEC={completed:'完成',simulated:'模擬完成',simulated_completed:'模擬完成',noop:'不需動作',dispatched:'已派送',permission_denied:'無權限，已轉詢問物主',
+ arm_disabled:'手臂未串聯',scanned:'掃描完成',vision_unavailable:'看不到桌面',identity_required:'需要確認身分',unavailable:'手臂無法執行',incomplete:'未完成',rejected:'被拒絕',updated_presence:'已更新',failed:'失敗'};
+const fmtMs=ms=>ms==null||!isFinite(ms)?'—':ms<1000?Math.round(ms)+' ms':(ms/1000).toFixed(1)+' s';
+const clock=t=>new Date(t*1000).toLocaleTimeString('zh-TW',{hour12:false});
+const ago=t=>{const s=Math.max(0,Date.now()/1000-t);return s<5?'剛剛':s<60?Math.round(s)+' 秒前':Math.round(s/60)+' 分鐘前'};
+
+/* ---------- API & session ---------- */
+let armNow='';  // arm state from the last poll, for the Esc shortcut
+async function api(path,body){
+ const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ let j={};try{j=await r.json()}catch(_){}
+ if(!r.ok){const e=new Error(j.error||('HTTP '+r.status));e.status=r.status;throw e}
+ return j;
+}
+const KEY='workbench-demo-session';
+const urlSid=new URLSearchParams(location.search).get('sid');
+let sid=urlSid||localStorage.getItem(KEY)||'';
+async function newSession(){
+ const r=await api('/api/session',{user_id:''});sid=r.session_id;
+ if(!urlSid)localStorage.setItem(KEY,sid);
+ resetView();
+}
+let S=null,failCount=0,firstLoad=true;
+// Follow the live voice conversation (GET /api/active-session); degrade quietly if it is missing.
+let activeOK=false,activeOff=false;
+async function activeSession(){
+ if(urlSid||activeOff)return null;
+ try{const r=await api('/api/active-session');activeOK=true;return r}
+ catch(e){if(e.status===404)activeOff=true;activeOK=false;return null}
+}
+function switchTo(id){sid=id;if(!urlSid)localStorage.setItem(KEY,sid);resetView()}
+async function followVoice(){
+ const r=await activeSession();
+ if(r&&r.voice_active&&r.session_id&&r.session_id!==sid){switchTo(r.session_id);notice('🎙 已跟隨語音對話')}
+}
+setInterval(followVoice,2000);
+async function poll(){
+ const t0=performance.now();
+ try{
+  if(!sid){const r=await activeSession();if(r&&r.session_id)switchTo(r.session_id);else await newSession()}
+  let s;
+  try{s=await api('/api/state?session_id='+encodeURIComponent(sid))}
+  catch(e){if(e.status===404){await newSession();s=await api('/api/state?session_id='+encodeURIComponent(sid))}else throw e}
+  failCount=0;setConn(true);
+  S=s;render(s);firstLoad=false;
+ }catch(e){failCount++;if(failCount>2)setConn(false,e.message);}
+ finally{setTimeout(poll,Math.max(60,280-(performance.now()-t0)))}
+}
+function setConn(ok,msg){
+ $('conn').className='dot'+(ok?'':' off');$('connText').textContent=ok?'即時連線':'離線';
+ $('offline').classList.toggle('show',!ok);if(!ok&&msg)$('offline').textContent='⚠ 後端連線中斷，持續重試中…（'+msg+'）';
+}
+function render(s){
+ const co=s.coordinator||{};
+ const reqById={};for(const r of co.requests||[])reqById[r.id]=r;
+ renderHeader(s);
+ renderVoice(s.voice||{});
+ renderState(s);
+ renderSpeaker(s);
+ const live=liveTurn(s);
+ const lat={vt:(s.voice||{}).timings||{},hedge:new Map()};
+ for(const e of s.events||[])if(e.kind==='model_hedge'&&e.turn_id)lat.hedge.set(e.turn_id,e);
+ for(const uid of ['U_A','U_B'])renderColumn(s,uid,reqById,live,lat);
+ renderUnknown(s,live);
+ renderRequests(co);
+ renderGrants(co);
+ renderPhone(co,reqById);
+ renderTicker(s,reqById);
+ renderToasts(s.announcements||[],reqById);
+}
+function resetView(){
+ for(const k of ['A','B']){colState[k].items.clear();$('feed'+k).replaceChildren(el('div','empty','尚未有對話'));colState[k].mem=-1}
+ $('ticker').replaceChildren();lastSeq=0;tickKeys.clear();renderUnknown.k=null;
+ $('sidText').textContent='';firstLoad=true;
+}
+function notice(text){
+ const t=el('div','toast follow');t.append(el('span',null,text));
+ $('toasts').prepend(t);setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),550)},3500);
+}
+
+/* ---------- header ---------- */
+function turnEvents(s,tid){return (s.events||[]).filter(e=>e.turn_id===tid)}
+function renderHeader(s){
+ const ev=s.events||[];
+ const last=(s.turns||[]).at(-1);
+ const lastTid=last?.turn_id;
+ let fb=null;for(let i=ev.length-1;i>=0;i--){const e=ev[i];if(e.turn_id!==lastTid)continue;if(e.kind==='model_fallback'){fb=e;break}}
+ const backend=s.backend||s.model||'—';
+ const bad=backend==='local-rules'||fb?.model==='local-rules';
+ const b=$('brain');b.className='chip '+(bad?'bad':fb?'warn':'ok');
+ $('brainName').textContent=bad?'⚠ 雲端模型失效，改用本地規則':fb?('⚠ 已切換備援 → '+backend):backend;
+ b.title=(fb?('備援原因：'+(fb.error||'')):'目前回應所用的模型')+'\n'+backend;
+ let m=null;for(let i=ev.length-1;i>=0;i--)if(ev[i].kind==='model_metrics'){m=ev[i];break}
+ $('latVal').textContent=m?('首字 '+fmtMs(m.first_token_ms)+' · 總計 '+fmtMs((m.total_duration||0)/1e6)):'—';
+ const a=s.arm||{},chip=$('armChip');
+ armNow=(s.arm_enabled!==false&&a.online)?(a.state||'IDLE'):'';
+ $('armCtl').hidden=!['BUSY','PAUSED'].includes(armNow);
+ $('armStop').hidden=armNow!=='BUSY';$('armResume').hidden=$('armAbort').hidden=armNow!=='PAUSED';
+ if(s.arm_enabled===false){chip.className='chip';$('armText').textContent='手臂串聯未開啟';$('armProg').hidden=true;return}
+ if(!a.online){chip.className='chip warn';$('armText').textContent='手臂離線';$('armProg').hidden=true;return}
+ const st=a.state||'IDLE';
+ chip.className='chip '+(st==='BUSY'?'busy':st==='IDLE'?'ok':st==='PAUSED'?'warn':'bad');
+ let t='手臂 '+(ARM_STATE[st]||st);
+ if(st==='BUSY'&&a.phase&&a.phase!=='IDLE')t+=' · '+(ARM_PHASE[a.phase]||a.phase);
+ if(a.held_object)t+=' · 夾著 '+a.held_object;
+ if(a.simulated)t+='（模擬）';
+ if(a.error&&st!=='IDLE')t+=' · '+(a.error.message||a.error.code||a.error);
+ $('armText').textContent=t;
+ const p=typeof a.progress==='number'&&st==='BUSY';
+ $('armProg').hidden=!p;if(p)$('armProg').firstChild.style.width=Math.round(a.progress*100)+'%';
+}
+
+/* ---------- user columns ---------- */
+const colState={A:{items:new Map(),mem:-1,order:''},B:{items:new Map(),mem:-1,order:''}};
+function liveTurn(s){
+ const t=(s.turns||[]).at(-1);
+ if(!t||!s.busy||t.final||t.error)return null;
+ return t;
+}
+function nearBottom(box){return box.scrollHeight-box.scrollTop-box.clientHeight<120}
+// Move only misplaced nodes: re-inserting a node restarts its CSS entry animation.
+function placeInOrder(box,nodes){nodes.forEach((n,i)=>{if(box.children[i]!==n)box.insertBefore(n,box.children[i]||null)})}
+function makeMsg(cls,who){const m=el('div','msg '+cls);if(who)m.append(el('div','who',who));const b=el('div','bub');m.append(b);m._b=b;return m}
+function turnTs(s){const map={};for(const e of s.events||[])if(e.kind==='turn_start'&&e.turn_id&&!(e.turn_id in map))map[e.turn_id]=e.timestamp;
+ for(const t of s.turns||[])if(typeof t.timestamp==='number')map[t.turn_id]=t.timestamp;return map}
+const annUser=(a,reqById)=>a.requester||(a.request_id&&reqById[a.request_id]?.requester)||'';
+function renderColumn(s,uid,reqById,live,lat){
+ const k=COL[uid],st=colState[k],feed=$('feed'+k),col=$('col'+k);
+ const tsMap=turnTs(s);
+ const items=[];let prev=0;
+ for(const t of s.turns||[]){
+  const ts=tsMap[t.turn_id]||prev+0.001;prev=ts;
+  if((t.actor||'')===uid)items.push({id:'t'+t.turn_id,ts,turn:t});
+ }
+ for(const a of s.announcements||[])if(annUser(a,reqById)===uid)items.push({id:'n'+a.timestamp,ts:a.timestamp,ann:a});
+ items.sort((x,y)=>x.ts-y.ts);
+ const stick=nearBottom(feed);
+ const keep=new Set(items.map(i=>i.id));
+ for(const [id,node] of st.items)if(!keep.has(id)){node.remove();st.items.delete(id)}
+ if(!items.length&&!feed.querySelector('.empty')){feed.replaceChildren(el('div','empty','尚未有對話\n'+uname(uid)+' 的對話只會出現在這一欄'))}
+ if(items.length)feed.querySelector('.empty')?.remove();
+ for(const it of items){
+  let node=st.items.get(it.id);
+  if(!node){
+   node=el('div');
+   if(it.turn){
+    const t=it.turn;
+    const via=t.identity_source==='typed_speaker'?'打字代替聲紋':t.identity_source==='speaker'?'聲紋辨識':'';
+    const when=typeof t.timestamp==='number'?' · '+clock(t.timestamp):'';
+    const u=makeMsg('u',uname(uid)+(via?' · '+via:'')+when);u._b.textContent=t.user;
+    const r=makeMsg('r','🤖 Jarvis');const e=makeMsg('e');e.hidden=true;
+    node.append(u,r,e);node._r=r;node._e=e;
+   }else{
+    const n=makeMsg('n','📣 機器人主動通知 · '+clock(it.ann.timestamp));n._b.textContent=it.ann.text;node.append(n);
+   }
+   st.items.set(it.id,node);
+  }
+  if(it.turn){updateTurn(node,it.turn,s,live);renderLat(node,it.turn,lat||{vt:{},hedge:new Map()},live)}
+ }
+ placeInOrder(feed,items.map(it=>st.items.get(it.id)));
+ if(stick)feed.scrollTop=feed.scrollHeight;
+ // memory counter
+ const n=(s.memory||{})[uid]||0,mem=$('mem'+k);
+ if(n!==st.mem){mem.textContent='記憶 '+n+' 輪';if(st.mem>=0&&n>st.mem){mem.classList.remove('bump');void mem.offsetWidth;mem.classList.add('bump')}st.mem=n}
+ // presence
+ const p=((s.coordinator||{}).presence||{})[uid],pres=$('pres'+k);
+ let cls='never',txt='未出現';
+ if(p){if(p.away){cls='away';txt='🚶 不在現場'}else if(p.seconds_since_heard<10){cls='just';txt='🗣 剛說話'}else if(p.present){cls='here';txt='✔ 在現場'}else{cls='away';txt='不在現場（久未發話）'}}
+ pres.className='pres '+cls;pres.textContent=txt;pres._p=p;
+ // live highlight
+ const isLive=live&&(live.actor||'')===uid;
+ col.classList.toggle('live',!!isLive);
+ if(isLive)$('live'+k).textContent=(live.content?'💬 Jarvis 正在回答':'🎙 說話中 · 思考中…');
+ // being asked?
+ const asked=$('asked'+k);
+ const pend=((s.coordinator||{}).requests||[]).filter(r=>r.state==='pending'&&r.owner===uid);
+ if(pend.length){
+  const r=pend.at(-1);
+  asked.textContent=r.channel==='voice'?('❓ Jarvis 正在當面詢問：'+uname(r.requester)+' 想借你的「'+r.object_names.join('、')+'」，可以嗎？（請回答「可以」或「不行」）')
+   :('📱 不在現場，已傳訊息詢問是否出借「'+r.object_names.join('、')+'」給 '+uname(r.requester));
+  asked.classList.add('show');
+ }else asked.classList.remove('show');
+}
+function updateTurn(node,t,s,live){
+ const r=node._r,txt=t.final||t.content||'';
+ const streaming=live&&live.turn_id===t.turn_id;
+ let show=txt,cls='msg r';
+ if(!txt&&streaming){show='思考中…';cls+=' wait'}
+ else if(!txt&&!t.error){show='（沒有回覆）';cls+=' wait'}
+ if(streaming&&txt)cls+=' stream';
+ if(r._b.textContent!==show)r._b.textContent=show;
+ if(r.className!==cls)r.className=cls;
+ r.hidden=!!t.error&&!txt;
+ node._e.hidden=!t.error;if(t.error&&node._e._b.textContent!==t.error)node._e._b.textContent='⚠ '+t.error;
+}
+// Per-turn latency: voice side (斷句/辨識, s.voice.timings[turn_id]) + server side (turn.timing).
+const msNum=v=>typeof v==='number'&&isFinite(v)&&v>=0?v:null;
+function renderLat(node,t,ctx,live){
+ const tm=(t.timing&&typeof t.timing==='object')?t.timing:null;
+ const vt=(ctx.vt&&typeof ctx.vt==='object'&&ctx.vt[t.turn_id])||null;
+ const hedge=ctx.hedge.get(t.turn_id)||null;
+ const show=!(live&&live.turn_id===t.turn_id)&&(tm||vt);
+ const key=show?JSON.stringify([tm,vt,hedge&&[hedge.slow,hedge.also]]):'';
+ if(node._latKey===key)return;node._latKey=key;
+ node._lat?.remove();node._lat=null;
+ if(!show)return;
+ const ep=msNum(vt?.endpoint_ms),asr=msNum(vt?.asr_ms),speech=msNum(vt?.speech_ms);
+ const total=msNum(tm?.total_ms),tool0=msNum(tm?.tool_ms)||0,model0=msNum(tm?.model_ms)||0;
+ // Hedged model calls run in parallel, so clamp the sums to the wall-clock total.
+ const tool=total!=null?Math.min(tool0,total):tool0;
+ const model=total!=null?Math.min(model0,Math.max(0,total-tool)):model0;
+ const other=total!=null?Math.max(0,total-tool-model):0;
+ const pre=(ep||0)+(asr||0),grand=pre+(total!=null?total:model+tool);
+ const fr=msNum(tm?.first_reply_ms);
+ const segs=[['ep','斷句',ep],['asr','辨識',asr],['mdl','模型',model],['tool','工具/手臂',tool],['oth','其他',other]].filter(x=>x[2]>0);
+ const scale=Math.max(6000,grand);   // fixed 6 s track: a fast turn looks short
+ const box=el('div','lat'),track=el('div','ltrack'),bar=el('div','lbar');
+ for(const [c,,ms] of segs){const g=el('i','lseg '+c);g.style.width=(ms/scale*100)+'%';bar.append(g)}
+ track.append(bar);
+ if(fr!=null){const m=el('i','lmark');m.style.left='calc('+Math.min(100,(pre+fr)/scale*100)+'% - 1px)';track.append(m)}
+ const meta=el('div','lmeta');
+ meta.append(el('span',null,'⏱ 總 '),el('b',null,fmtMs(grand)));
+ if(fr!=null)meta.append(el('span',null,'▏首句 '+fmtMs(pre+fr)));
+ if(tm?.templated)meta.append(el('span','lb tpl','⚡ 免模型'));
+ if(vt?.early_endpoint)meta.append(el('span','lb early','⚡ 提早斷句'));
+ if(hedge)meta.append(el('span','lb hedge','🏁 並行'));
+ const nums=el('div','lnums');
+ for(const [c,label,ms] of segs){const s=el('span');s.append(el('i','lsw '+c),document.createTextNode(label+' '+fmtMs(ms)));nums.append(s)}
+ const tip=['回應時間（毫秒）'];
+ if(ep!=null)tip.push('斷句 endpoint_ms：'+ep);if(asr!=null)tip.push('辨識 asr_ms：'+asr);
+ if(tm){tip.push('模型 model_ms：'+(tm.model_ms??'—')+'（'+(tm.model_calls??'—')+' 次呼叫，首 token '+(tm.first_token_ms??'—')+'）');
+  tip.push('工具/手臂 tool_ms：'+(tm.tool_ms??'—'));tip.push('伺服器總計 total_ms：'+(tm.total_ms??'—'));
+  tip.push('首句回覆 first_reply_ms：'+(tm.first_reply_ms??'—')+'（從收到文字起算）');
+  if(tm.prompt_tokens!=null)tip.push('prompt tokens：'+tm.prompt_tokens+'（快取 '+(tm.cached_tokens??0)+'）');
+  if(tm.templated)tip.push('⚡ 免模型：用固定模板直接回覆')}
+ if(speech!=null)tip.push('朗讀 speech_ms：'+speech);
+ if(vt?.early_endpoint)tip.push('⚡ 提早斷句：沒等完整靜音就送出辨識');
+ if(hedge)tip.push('🏁 並行：'+(hedge.slow||'?')+' 太慢，同時改問 '+(hedge.also||'?'));
+ tip.push('從說完話起算總計：'+Math.round(grand)+' ms');
+ box.title=tip.join('\n');
+ box.append(track,meta,nums);
+ node._r.append(box);node._lat=box;
+}
+function renderUnknown(s,live){
+ const list=(s.turns||[]).filter(t=>!t.actor).slice(-4);
+ const key=JSON.stringify(list.map(t=>[t.turn_id,t.final||t.content,t.error]))+(live&&!live.actor);
+ if(key===renderUnknown.k)return;renderUnknown.k=key;
+ const box=$('unknown');
+ if(!list.length){box.replaceChildren(el('div','muted','（無）'));return}
+ box.replaceChildren(...list.reverse().map(t=>{const d=el('div','uq');d.append(el('b',null,'「'+t.user+'」'));d.append(el('div','muted',' → '+(t.error||t.final||t.content||'思考中…')));return d}));
+}
+/* ---------- coordination centre ---------- */
+const reqNodes=new Map();
+function chanName(c){return c==='voice'?'當面':c==='discord'?'Discord':c==='mock'?'模擬手機':c||'訊息'}
+function reqSteps(r){
+ const st=[];const items='「'+r.object_names.join('、')+'」';
+ st.push(['⛔ 不能直接拿','done']);
+ let ask;
+ if(r.channel==='voice')ask='🗣 當面詢問 '+uname(r.owner);
+ else if(r.remote_error)ask='⚠ 聯絡不上 '+uname(r.owner);
+ else ask=(r.asked_voice_at!=null?'🗣 當面沒回應 → ':'')+'📱 已傳訊息（'+chanName(r.channel)+'）';
+ st.push([ask,r.state==='pending'?'now':'done']);
+ if(r.state==='pending')st.push(['等待 '+uname(r.owner)+' 回覆','']);
+ else if(r.state==='approved')st.push(['✅ 同意'+(r.decision_channel&&r.decision_channel!=='voice'?'（手機）':'（當面）'),'good']);
+ else if(r.state==='denied')st.push(['❌ 拒絕'+(r.decision_channel&&r.decision_channel!=='voice'?'（手機）':'（當面）'),'no']);
+ else if(r.state==='expired')st.push(['⌛ 逾時取消','no']);
+ if(r.state==='approved'){
+  // Grants are single-use: a vanished grant after execution is normal, not an error.
+  if(r.executed){const bad=['incomplete','unavailable','arm_disabled','failed','rejected','error'].includes(r.execution||'');
+   st.push([bad?'⚠ 代為執行未完成（'+(EXEC[r.execution]||r.execution)+'）':'🦾 已代為執行（授權已使用）',bad?'no':'good'])}
+  else st.push(['🦾 代為執行中…','now']);
+ }
+ return st;
+}
+function renderRequests(co){
+ const list=(co.requests||[]).slice().sort((a,b)=>b.created-a.created).slice(0,6);
+ const box=$('reqs');
+ const keep=new Set(list.map(r=>r.id));
+ for(const [id,n] of reqNodes)if(!keep.has(id)){n.remove();reqNodes.delete(id)}
+ if(!list.length){if(!box.querySelector('.empty'))box.replaceChildren(el('div','empty','目前沒有借用請求\n例：員工A 說「把立可帶拿到桌面」'));return}
+ box.querySelector('.empty')?.remove();
+ list.forEach((r,i)=>{
+  let n=reqNodes.get(r.id);
+  if(!n){n=el('div','req');const tt=el('div','title');n._t=tt;n._time=el('span','time');n._s=el('div','steps');n.append(tt,n._s);reqNodes.set(r.id,n)}
+  const key=JSON.stringify([r.state,r.channel,r.executed,r.execution,r.remote_error,r.decision_channel,r.asked_voice_at!=null]);
+  if(n._key!==key){
+   n._key=key;n.className='req '+r.state;
+   const tt=n._t;tt.replaceChildren(
+    el('span',COL[r.requester]==='B'?'b':'a',uname(r.requester)),document.createTextNode(' 想借 '),
+    el('span',COL[r.owner]==='B'?'b':'a',uname(r.owner)),document.createTextNode(' 的「'+r.object_names.join('、')+'」'),n._time);
+   const steps=reqSteps(r);n._s.replaceChildren();
+   steps.forEach(([t,c],j)=>{if(j)n._s.append(el('span','arrow','➜'));n._s.append(el('span','step '+c,t))});
+  }
+  n._time.textContent=ago(r.created);
+  if(box.children[i]!==n)box.insertBefore(n,box.children[i]||null);
+ });
+}
+const grantExp=new Map(),grantMax=new Map();
+function objName(id){for(const r of (S?.coordinator?.requests)||[]){const i=r.object_ids.indexOf(id);if(i>=0)return r.object_names[i]}return id}
+function renderGrants(co){
+ const now=Date.now()/1000,box=$('grants'),list=co.grants||[];
+ const seen=new Set();
+ for(const g of list){const k=g.grantee+'|'+g.object_id;seen.add(k);const exp=now+g.seconds_left;
+  if(!grantExp.has(k)||Math.abs(grantExp.get(k)-exp)>2)grantExp.set(k,exp);
+  if(!grantMax.has(k)||g.seconds_left>grantMax.get(k))grantMax.set(k,Math.max(g.seconds_left,1))}
+ for(const k of [...grantExp.keys()])if(!seen.has(k)){grantExp.delete(k);grantMax.delete(k)}
+ if(!seen.size){box.hidden=true;return}
+ box.hidden=false;
+ const rows=[el('div','muted','🔑 有效授權（倒數）')];
+ for(const k of seen){const [who,obj]=k.split('|');const left=Math.max(0,grantExp.get(k)-now);
+  const row=el('div','grant');row.append(el('span',null,uname(who)+' 可使用「'+objName(obj)+'」'));
+  const bar=el('span','bar'),fill=el('i');fill.style.width=Math.min(100,left/grantMax.get(k)*100)+'%';bar.append(fill);row.append(bar);
+  row.append(el('span','t',Math.floor(left/60)+':'+String(Math.floor(left%60)).padStart(2,'0')));rows.push(row)}
+ box.replaceChildren(...rows);
+}
+
+/* ---------- mock phone ---------- */
+const phoneNodes=new Map(),replying=new Set();
+function renderPhone(co,reqById){
+ const nf=co.notifier||{},ch=nf.channel||'mock';
+ $('chan').textContent=ch==='discord'?'Discord':'模擬 · '+ch;
+ const err=nf.last_error||'';
+ $('notifText').textContent=ch==='discord'?(err?'Discord 連線異常':'Discord 已連線'):'模擬手機';
+ $('notifChip').className='chip'+(ch==='discord'?(err?' warn':' ok'):'');
+ $('notifChip').title=ch==='discord'?(err?'Discord 錯誤：'+err:'借用請求會實際傳到 Discord 頻道'):'未設定 Discord：借用請求顯示在下方「模擬手機」面板（設定請到 /keys）';
+ $('chan').style.background=ch==='discord'?'#5865f2':'#475569';
+ $('pnote').textContent=ch==='discord'?'訊息已實際傳到 Discord；此處為同步鏡像，也可在此代按 ✅／❌':'此面板代替 Discord：按 ✅／❌ 等同物主在手機上回覆';
+ const box=$('outbox'),out=nf.outbox||[];
+ const items=[];
+ for(const m of out){
+  items.push({id:'m'+m.request_id+'@'+m.sent_at,m});
+  const r=m.kind==='ask'&&reqById[m.request_id];
+  if(r&&(r.state==='approved'||r.state==='denied')&&r.decision_channel&&r.decision_channel!=='voice')items.push({id:'d'+r.id,reply:r});
+ }
+ const keep=new Set(items.map(i=>i.id));
+ for(const [id,n] of phoneNodes)if(!keep.has(id)){n.remove();phoneNodes.delete(id)}
+ if(!items.length){if(!box.querySelector('.empty'))box.replaceChildren(el('div','empty','物主不在現場時，\n機器人會把詢問傳到這裡'));return}
+ box.querySelector('.empty')?.remove();
+ const stick=nearBottom(box);let added=false;
+ for(const it of items){
+  let n=phoneNodes.get(it.id);
+  if(!n){
+   added=true;
+   if(it.reply){const ok=it.reply.state==='approved';n=el('div','pm reply'+(ok?'':' no'));n.append(el('div','to',uname(it.reply.owner)+' 回覆'));n.append(el('div','pb',ok?'✅ 同意，借他吧':'❌ 不方便'))}
+   else{const m=it.m;n=el('div','pm '+(m.kind==='ask'?'ask':''));n.append(el('div','to','🤖 Jarvis → '+uname(m.to)+' · '+clock(m.sent_at)));n.append(el('div','pb',m.text));n._act=el('div','pact');n.append(n._act)}
+   phoneNodes.set(it.id,n);
+  }
+  if(it.m&&it.m.kind==='ask')updateAsk(n,reqById[it.m.request_id]);
+ }
+ placeInOrder(box,items.map(it=>phoneNodes.get(it.id)));
+ if(stick||added)box.scrollTop=box.scrollHeight;
+}
+function updateAsk(n,r){
+ const pending=r&&r.state==='pending'&&r.channel!=='voice';
+ const key=pending?(replying.has(r.id)?'sending':'pending'):'none';
+ if(n._k===key)return;n._k=key;n._act.replaceChildren();
+ if(!pending)return;
+ const yes=el('button','yes','✅ 同意'),no=el('button','nope','❌ 拒絕');
+ yes.disabled=no.disabled=key==='sending';
+ yes.onclick=()=>reply(r.id,'approve');no.onclick=()=>reply(r.id,'deny');
+ n._act.append(yes,no);
+ if(key==='sending')n._act.append(el('span','muted','送出中…'));
+}
+async function reply(id,decision){
+ replying.add(id);if(S)render(S);
+ try{await api('/api/coordinator/reply',{request_id:id,decision});status('已代物主回覆：'+(decision==='approve'?'同意':'拒絕'))}
+ catch(e){status('回覆失敗：'+e.message,true)}
+ setTimeout(()=>replying.delete(id),6000);
+}
+/* ---------- activity ticker ---------- */
+let lastSeq=0;const tickKeys=new Set();
+function callDesc(c){
+ if(!c)return '';
+ const f=c.function||c;let a=f.arguments||c.arguments||{};
+ if(typeof a==='string'){try{a=JSON.parse(a)}catch(_){a={}}}
+ return argDesc(a,f.name);
+}
+function argDesc(a,name){
+ a=a||{};const act=a.action||name||'';
+ const parts=[ACTION[act]||act];
+ if(a.item)parts.push('「'+a.item+'」');
+ if(a.location)parts.push('→ '+loc(a.location));
+ if(a.person&&a.person!=='@me')parts.push('（'+uname(a.person)+'）');
+ if(a.decision)parts.push(a.decision==='approve'?'同意':'拒絕');
+ return parts.join(' ');
+}
+function fmt(e,who){
+ const p=who?'['+who+'] ':'';
+ switch(e.kind){
+  case 'turn_start':return ['🗣',uname(e.actor)+' 開始說話，帶入他自己的 '+(e.history_turns||0)+' 輪記憶',''];
+  case 'model_metrics':return ['🧠',p+'模型 '+(e.model||'')+' 回應：首字 '+fmtMs(e.first_token_ms)+' · 總計 '+fmtMs((e.total_duration||0)/1e6),''];
+  case 'model_fallback':return e.model==='local-rules'?['🚨',p+'所有雲端模型都失效，改用本地規則回覆','bad']:['⚠',p+'模型 '+e.model+' 暫時無法使用，自動改用備援','warn'];
+  case 'model_hedge':return ['🏁',p+'模型 '+(e.slow||'')+' 回應太慢，同時改問 '+(e.also||'')+'（誰先回就用誰）','warn'];
+  case 'tool_start':return ['🔧',p+'呼叫工具：'+callDesc(e.request),''];
+  case 'tool_end':{const x=e.result?.execution;if(x==='permission_denied')return null;return ['✔',p+'工具完成（'+fmtMs(e.duration_ms)+'）'+(x?' · '+(EXEC[x]||x):''),'good']}
+  case 'tool_error':return ['✖',p+'工具失敗：'+e.error,'bad'];
+  case 'vision_start':return ['👀',p+'開始看桌面（手臂移到拍照點）',''];
+  case 'vision_result':{
+   if(e.ok===false)return ['🙈',p+'看不到桌面：'+(e.reason||'原因不明'),'warn'];
+   const n=[['已知',e.known],['新',e.new],['重複',e.duplicate],['不確定',e.uncertain]].filter(x=>x[1]>0).map(x=>x[0]+' '+x[1]);
+   const names=(e.names||[]).filter(Boolean).slice(0,6).join('、');
+   return ['🔍',p+'辨識完成：'+(n.join('、')||'桌上沒有東西')+(names?'（'+names+'）':'')+(e.model?' · '+e.model:'')+(e.elapsed_ms!=null?' · '+fmtMs(e.elapsed_ms):''),'good']}
+  case 'object_registered':return ['🆕',p+'新登記：'+(e.name||e.display||e.object_id||'物品')+' → '+uname(e.owner)+(e.home_location?'（預設 '+loc(e.home_location)+'）':''),'good'];
+  case 'tool_refused':return ['🚫',p+'無法執行：'+e.error,''];
+  case 'unbacked_claim':return ['🛡',p+'模型說了還沒做的事，已'+(e.retried?'在回覆中註明沒有執行':'要求它改正（呼叫工具或照實回答）'),'warn'];
+  case 'voice_barge_stop':return ['✋','聽到「'+(e.word||'停')+'」→ 立刻暫停手臂','warn'];
+  case 'voice_barge_resume':return ['▶','聽到「'+(e.word||'繼續')+'」→ 手臂繼續',''];
+  case 'voice_barge_abort':return ['↩','聽到「'+(e.word||'放棄')+'」→ 放棄並把東西放回去',''];
+  case 'permission_denied':return ['⛔',uname(e.requester)+' 想拿 '+uname(e.owner)+' 的「'+(e.objects||[]).map(o=>o.name).join('、')+'」→ 沒有權限；'+(e.asked_via==='voice'?'改為當面詢問 '+uname(e.owner):'已傳訊息詢問 '+uname(e.owner)),'perm'];
+  case 'permission_decision':return e.decision==='approved'?['✅',uname(e.owner)+' 同意出借給 '+uname(e.requester),'good']:['❌',uname(e.owner)+' 拒絕出借給 '+uname(e.requester),'bad'];
+  case 'presence':return ['🚶',uname(e.user_id)+(e.away?' 暫時離開現場':' 回到現場'),''];
+  case 'action_result':{const x=e.result?.execution;if(x==='permission_denied'||e.action==='permission_reply')return null;return ['📋',p+(ACTION[e.action]||e.action)+' → '+(EXEC[x]||x||'完成')+(e.result?.error?'（'+e.result.error+'）':''),x==='completed'||x==='simulated_completed'||x==='simulated'?'good':(e.result?.error?'warn':'')]}
+  case 'arm_dispatch':{const c=e.command||{};return ['🦾',p+'派送手臂指令：'+(ACTION[c.command]||c.command||'')+(c.object_id?' '+c.object_id:'')+(c.target_location?' → '+loc(c.target_location):''),'']}
+  case 'arm_progress':{const r=e.result||{};const ph=ARM_PHASE[r.phase]||r.phase||'';const pc=typeof r.progress==='number'?' '+Math.round(r.progress*100)+'%':'';
+   if(r.error||r.outcome==='FAILED')return ['🦾',p+'手臂錯誤：'+(r.error?.message||r.error||r.outcome),'bad'];
+   if(r.event==='photo_captured')return ['📸',p+(r.delivered===false?'拍照失敗：'+(r.reason||'照片沒送到'):'已拍照'),r.delivered===false?'warn':''];
+   if(r.event==='accepted')return ['🦾',p+'手臂接受任務',''];
+   if(r.terminal||r.event==='completed'||r.event==='succeeded')return ['🦾',p+'手臂完成動作'+(r.outcome?'（'+r.outcome+'）':''),'good'];
+   return ['🦾',p+'手臂：'+ph+pc,'']}
+  case 'identity_required':return ['❔','聽不出是誰在說話，請再說一次','warn'];
+  case 'identity_resolved':return ['🪪','確認身分：'+uname(e.user_id),''];
+  case 'delivery_direction':return ['🧭',p+'聲音來自 '+(e.area==='A'?'左側':e.area==='B'?'右側':'—')+' → 交付到 '+loc(e.target_location),''];
+  case 'announcement':return ['📣','機器人廣播：'+e.text,'perm'];
+  case 'turn_error':return ['✖',p+'本輪失敗：'+e.error,'bad'];
+  case 'turn_end':case 'model_start':case 'model_end':case 'tool_validated':return null;
+  default:return e.kind&&e.kind.startsWith('voice_')?null:['·',p+e.kind,''];
+ }
+}
+function renderTicker(s){
+ const ev=s.events||[];if(!ev.length)return;
+ const maxSeq=ev[ev.length-1].seq;
+ if(maxSeq<lastSeq){lastSeq=0;$('ticker').replaceChildren()}
+ const fresh=ev.filter(e=>e.seq>lastSeq);if(!fresh.length)return;
+ lastSeq=maxSeq;
+ const actor={};for(const t of s.turns||[])actor[t.turn_id]=uname(t.actor);
+ const box=$('ticker'),frag=[];
+ for(const e of (firstLoad?fresh.slice(-40):fresh)){
+  let who=e.turn_id?actor[e.turn_id]:'';if(e.turn_id&&String(e.turn_id).startsWith('grant-'))who='代為執行';
+  const f=fmt(e,who);if(!f)continue;
+  const k=e.seq+'|'+e.kind;if(tickKeys.has(k))continue;tickKeys.add(k);
+  const d=el('details','tk '+f[2]+(firstLoad?'':' new'));const sm=el('summary');
+  sm.append(el('span','ts',clock(e.timestamp||Date.now()/1000)),el('span','ic',f[0]),el('span',null,f[1]));
+  d.append(sm);d.addEventListener('toggle',()=>{if(d.open&&!d._pre){d._pre=el('pre',null,JSON.stringify(e,null,2));d.append(d._pre)}},{once:false});
+  frag.push(d);
+ }
+ for(const d of frag)box.prepend(d);
+ while(box.children.length>80)box.lastChild.remove();
+ if(tickKeys.size>2000)tickKeys.clear();
+}
+
+/* ---------- announcement toasts ---------- */
+const seenAnn=new Set();
+function renderToasts(list,reqById){
+ for(const a of list){
+  const k=a.timestamp+'|'+a.text;if(seenAnn.has(k))continue;seenAnn.add(k);
+  if(firstLoad||Date.now()/1000-a.timestamp>30)continue;
+  const t=el('div','toast');t.append(el('span',null,'📣'),el('span',null,a.text),el('span','tl',clock(a.timestamp)));
+  const box=$('toasts');box.prepend(t);while(box.children.length>3)box.lastChild.remove();
+  setTimeout(()=>{t.classList.add('out');setTimeout(()=>t.remove(),550)},9000);
+  const r=a.request_id&&reqById[a.request_id];
+  const who=a.requester||r?.requester||a.owner||r?.owner;
+  if(COL[who]){const c=$('col'+COL[who]);c.classList.remove('flash');void c.offsetWidth;c.classList.add('flash')}
+ }
+}
+
+/* ---------- voice ---------- */
+const PHASES={off:['🎙 語音未啟動','off'],loading_asr:['⏳ 載入辨識模型','wait'],ready:['⏳ 準備中','wait'],
+ waiting_wake:['💤 等你說「Jarvis」','wait'],awakened:['👂 聽到了，請說','listen'],listening:['👂 正在聽…','listen'],
+ recording:['🔴 錄音中','rec'],recognizing:['✍ 辨識中','think'],processing:['🧠 思考中','think'],
+ speaking:['🔊 說話中','speak'],speaking_final:['🔊 回答中','speak'],progress_speech:['🔊 說話中','speak'],
+ notice:['🔊 提示中','speak'],interruption_reply:['🔊 說話中','speak'],barge_stop:['✋ 被插話，停下來','speak'],interrupted:['✋ 被打斷','listen'],
+ idle_timeout:['💤 太久沒說話','wait'],noisy_wake_only:['🔇 環境吵雜：請說 Jarvis 或按空白鍵','wait'],task_finished:['✅ 對話結束','off'],empty:['👂 沒聽到內容','listen'],
+ transcript:['✍ 已辨識','think'],waiting_busy:['⏳ 等手臂做完','think'],rejected:['⚠ 這句沒處理','err'],other_session:['🎙 其他會話使用中','off'],error:['⚠ 語音錯誤','err']};
+let lastWakeSeen=0;
+function renderVoiceBar(v){
+ const d=v.diagnostics||{};
+ let [label,cls]=PHASES[v.active?(v.phase||'listening'):(v.phase==='other_session'?'other_session':'off')]||['🎙 '+(v.phase||''),'wait'];
+ if(v.error){label='⚠ '+v.error.slice(0,40);cls='err'}
+ // Detailed phase text becomes the small subtitle under the big state label (renderState).
+ renderVoiceBar.sub={label,err:cls==='err',title:v.error||v.phase||''};
+ // ASR model preload hint (field may be absent on older backends)
+ const pre=v.preload&&typeof v.preload==='object'?v.preload:null,pe=$('vpre');
+ const pst=pre?.state,pshow=pst==='loading'||pst==='failed'||(pst==='ready'&&!v.active);
+ pe.hidden=!pshow;
+ if(pshow){pe.className=pst;pe.textContent=pst==='loading'?'⏳ 語音模型預載中…':pst==='ready'?'✅ 語音模型已就緒，按開始立即可用':'⚠ 語音模型預載失敗'+(pre.error?'：'+String(pre.error).slice(0,40):'');
+  pe.title=pre.error||''}
+ // level meter: -70 dBFS .. -10 dBFS
+ const pct=db=>Math.max(0,Math.min(100,(db+70)/60*100));
+ const fresh=v.active&&d.age_seconds!=null&&d.age_seconds<1.5;
+ $('vmeter').classList.toggle('stale',!fresh);
+ $('vlevel').style.width=(fresh&&d.dbfs!=null?pct(d.dbfs):0)+'%';
+ if(d.voice_rms_threshold)$('vthr').style.left=pct(20*Math.log10(d.voice_rms_threshold))+'%';
+ $('vdb').textContent=fresh&&d.dbfs!=null?d.dbfs.toFixed(0)+' dB':(v.active?'無訊號':'— dB');
+ // live caption
+ const t=$('vtext');t.replaceChildren();
+ if(v.partial&&(v.phase==='recording'||v.phase==='listening')){const e=document.createElement('span');e.className='partial';e.textContent='「'+v.partial+'…」';t.append(e)}
+ else if(v.text&&['processing','recognizing','transcript','speaking_final','speaking','waiting_busy','rejected'].includes(v.phase)){const e=document.createElement('span');e.className='final';e.textContent='「'+v.text+'」';t.append(e)}
+ else if(v.spoken_text&&cls==='speak'){const e=document.createElement('span');e.className='final';e.style.color='#e5d4ff';e.textContent='🔊 '+v.spoken_text;t.append(e)}
+ else if(v.last_transcript){const e=document.createElement('span');e.className='hint';e.textContent='上一句：「'+v.last_transcript+'」';t.append(e)}
+ else{const e=document.createElement('span');e.className='hint';e.textContent=v.active?(v.always_listen?'直接說話即可':'先說「Jarvis」，或按「🎤 直接說」'):'按「▶ 開始語音」後說「Jarvis」，或按「🎤 直接說」';t.append(e)}
+ if(v.zero_signal){const e=document.createElement('span');e.className='hint';e.style.color='#ffb4b4';e.textContent='　⚠ 麥克風沒有聲音，請換一支';t.append(e)}
+ const w=$('vwake');w.textContent='喚醒 '+(v.wake_count||0)+' 次';
+ if(v.last_wake_at&&v.last_wake_at!==lastWakeSeen){lastWakeSeen=v.last_wake_at;w.classList.add('hit');setTimeout(()=>w.classList.remove('hit'),1500)}
+ $('vstart').disabled=!!v.active||v.phase==='other_session';$('vstop').disabled=!v.active;
+ $('vtalk').disabled=!v.active||!['waiting_wake','speaking_final'].includes(v.phase);
+ $('vmic').disabled=!!v.active;
+ if(document.activeElement!==$('vwho')&&S)$('vwho').value=S.bypass_speaker_identity?(S.actor||''):'';
+}
+/* ---------- big state label & speaker chip ---------- */
+const BIG={idle:'💤 待機',listen:'👂 聆聽',think:'🧠 思考',speak:'🔊 說話',arm:'🦾 手臂動作中'};
+const PHASE_STATE={waiting_wake:'idle',noisy_wake_only:'idle',off:'idle',idle_timeout:'idle',task_finished:'idle',loading_asr:'idle',ready:'idle',other_session:'idle',rejected:'idle',error:'idle',
+ awakened:'listen',listening:'listen',recording:'listen',empty:'listen',interrupted:'listen',
+ recognizing:'think',transcript:'think',processing:'think',waiting_busy:'think',
+ speaking:'speak',speaking_final:'speak',progress_speech:'speak',notice:'speak',interruption_reply:'speak',barge_stop:'speak'};
+const ARM_REST=new Set(['','IDLE','PAUSED','ESTOP','FAULT']);
+function armMoving(s){const a=s.arm||{};
+ return s.arm_enabled!==false&&!!a.online&&(a.state==='BUSY'||!ARM_REST.has(a.phase||''))}
+function renderState(s){
+ const v=s.voice||{},a=s.arm||{},sub=renderVoiceBar.sub||{label:'',err:false,title:''};
+ let st,label=sub.label,err=sub.err,title=sub.title;
+ if(v.active)st=PHASE_STATE[v.phase||'listening']||'idle';
+ else{ // text-only rehearsal: session busy -> 思考; otherwise show how the latest turn ended
+  const t=(s.turns||[]).at(-1);
+  if(s.busy){st='think';label=t&&(t.content||t.final)?'⌨ 打字排練 · Jarvis 回覆中':'⌨ 打字排練 · 等待模型'}
+  else{st='idle';
+   if(v.phase==='other_session')label='🎙 其他會話使用中';
+   else if(t&&t.error){label='⚠ 上一輪失敗';err=true;title=t.error}
+   else if(t){label='⌨ 打字排練 · 上一輪已完成';err=false}}
+ }
+ if(armMoving(s)){st='arm';
+  label='🦾 '+(ARM_PHASE[a.phase]||a.phase||ARM_STATE[a.state]||a.state||'')+(typeof a.progress==='number'?' · '+Math.round(a.progress*100)+'%':'')+(a.held_object?' · 夾著 '+a.held_object:'');
+  err=false;title='手臂 '+(a.state||'')+' / '+(a.phase||'')}
+ const box=$('vstate');if(box.className!==st)box.className=st;
+ $('vbigText').textContent=BIG[st];
+ $('vrec').hidden=!(v.active&&v.phase==='recording'&&st!=='arm');
+ const ph=$('vphase');ph.textContent=label||'';ph.className=err?'err':'';ph.title=title||'';
+}
+const AREA={A:'A 區',B:'B 區'};
+const SPK_SRC={typed_speaker:'打字排練',manual_override:'固定身分',manual:'固定身分',speaker:'聲紋'};
+const SPK_ST={unknown:'未辨識',pending:'辨識中…',insufficient_speech:'未辨識（語音太短）',unusable_audio:'未辨識（音質不足）',error:'聲紋錯誤',disabled:'聲紋未啟用'};
+function spkScore(o,uid){
+ if(!o)return null;
+ if(typeof o.score==='number'&&(!o.user_id||o.user_id===uid))return o.score;
+ const sc=o.scores;if(sc&&uid&&typeof sc[uid]==='number')return sc[uid];
+ return null;
+}
+function renderSpeaker(s){
+ const o=s.speaker_observation,d=s.speaker_diagnostics,t=(s.turns||[]).at(-1),v=s.voice||{};
+ const liveObs=x=>!!(x&&typeof x==='object'&&x.status&&x.status!=='unavailable');
+ const obs=liveObs(o)?o:liveObs(d)?d:null;   // voiceprint observation, prefer the live-matched one
+ let uid=null,area='',score=null,src='',known=false,txt='',cls='off';
+ const turnSrc=t?.identity_source||'';
+ if(s.bypass_speaker_identity){uid=s.actor||'';src='固定身分';area=t?.speaker_context?.location||'';known=true}
+ else if(obs&&!(turnSrc==='typed_speaker'&&!v.active)){
+  src='聲紋';const u=obs.user_id||'';
+  if(u&&(obs.status==='recognized'||obs.status==='held')){uid=u;known=true;area=obs.location||'';score=spkScore(obs,u)??spkScore(d,u)}
+  else txt=SPK_ST[obs.status]||'未辨識';
+ }else if(t&&turnSrc){
+  uid=t.actor||'';src=SPK_SRC[turnSrc]||turnSrc;area=t.speaker_context?.location||'';known=true;
+  if(turnSrc==='speaker')src='聲紋（上一句）';
+ }
+ const box=$('vspk');box.replaceChildren();
+ if(known&&uid){cls=COL[uid]||'unk';box.append(el('span','sw','🗣 '+uname(uid)));
+  const det=[AREA[area]||'',score!=null?score.toFixed(2):''].filter(Boolean).join(' · ');
+  if(det)box.append(el('span','sd','· '+det))}
+ else if(known){cls='unk';box.append(el('span','sw','🗣 未知聲音'))}
+ else if(txt){cls=txt==='聲紋未啟用'?'off':'unk';box.append(el('span','sw',txt))}
+ else{cls='off';box.append(el('span',null,'聲紋未啟用'))}
+ if(src&&cls!=='off')box.append(el('span','ssrc',src));
+ if(known&&!obs&&src!=='聲紋')box.append(el('span','ssrc','聲紋未啟用'));
+ box.className=cls;
+ // hover: exact per-profile scores
+ const tip=['目前說話者（判斷方式：'+(src||'—')+'）'];
+ for(const [name,x] of [['即時觀察',o],['聲紋診斷',d]]){if(!x||typeof x!=='object')continue;
+  let line=name+'：'+(x.status||'—')+(x.user_id?' '+uname(x.user_id):'')+(x.location?' · '+x.location+' 區':'');
+  if(typeof x.score==='number')line+=' · 分數 '+x.score.toFixed(3);
+  if(typeof x.threshold==='number')line+=' · 門檻 '+x.threshold.toFixed(2);
+  if(x.scores&&typeof x.scores==='object')line+=' · '+Object.entries(x.scores).map(([k,n])=>uname(k)+' '+(typeof n==='number'?n.toFixed(3):n)).join('、');
+  tip.push(line)}
+ box.title=tip.join('\n');
+}
+async function loadMics(){
+ try{const r=await api('/api/voice/devices');const sel=$('vmic'),cur=localStorage.getItem('jarvis-microphone')||'';
+  for(const d of r.devices||[]){if(!d.id)continue;const o=document.createElement('option');o.value=d.id;o.textContent=d.label||d.id;sel.append(o)}
+  sel.value=[...sel.options].some(o=>o.value===cur)?cur:'';}catch(e){}
+}
+loadMics();
+$('vwho').onchange=async()=>{const u=$('vwho').value;
+ try{await api('/api/identity',{session_id:sid,bypass_speaker_identity:!!u,user_id:u});status(u?'語音身分固定為 '+uname(u)+'（記憶已清空）':'語音身分改回聲紋／口頭說明')}
+ catch(e){status('切換身分失敗：'+e.message,true);$('vwho').value=''}};
+$('vmic').onchange=()=>localStorage.setItem('jarvis-microphone',$('vmic').value);
+async function startVoice(){try{await api('/api/voice',{session_id:sid,action:'start',think:false,wake_threshold:0.25,wake_name:'Jarvis',microphone:$('vmic').value,always_listen:$('valways').checked});status('已啟用語音：模型載入約 15 秒')}catch(e){status('啟用語音失敗：'+e.message,true);alert('啟用語音失敗：'+e.message)}}
+$('vstart').onclick=startVoice;
+$('vstop').onclick=async()=>{try{await api('/api/voice',{session_id:sid,action:'stop'})}catch(e){status(e.message,true)}};
+$('vtalk').onclick=async()=>{try{await api('/api/voice',{session_id:sid,action:'wake'})}catch(e){status(e.message,true)}};
+function renderVoice(v){
+ renderVoiceBar(v);
+ // Normally the page auto-follows the voice session; warn only when it cannot (fixed ?sid= or no endpoint).
+ $('voiceWarn').classList.toggle('show',v.phase==='other_session'&&(!!urlSid||!activeOK));
+ $('voiceState').textContent=v.active?('🎙 語音進行中 · '+(v.phase||'')+(v.text?' · 「'+v.text+'」':'')):v.phase==='other_session'?'另一個會話正在使用麥克風':'語音未啟動（目前用打字排練）';
+ $('voiceOn').disabled=!!v.active||v.phase==='other_session';$('voiceOff').disabled=!v.active;
+ $('send').disabled=!!v.active;
+}
+$('voiceOn').onclick=()=>{$('valways').checked=$('always').checked;startVoice()};
+$('voiceOff').onclick=async()=>{try{await api('/api/voice',{session_id:sid,action:'stop'});status('已關閉語音')}catch(e){status(e.message,true)}};
+
+/* ---------- rehearsal drawer ---------- */
+function status(msg,err){const d=$('dstatus');d.textContent=msg;d.className=err?'err':'muted';clearTimeout(status.t);status.t=setTimeout(()=>{d.textContent=''},6000)}
+function seg(id){return [...$(id).children].find(b=>b.classList.contains('on'))?.dataset.v??''}
+function setSeg(id,v){for(const b of $(id).children)b.classList.toggle('on',b.dataset.v===v)}
+for(const id of ['spk','side'])$(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;setSeg(id,b.dataset.v);if(id==='spk')setSeg('side',{U_A:'A',U_B:'B'}[b.dataset.v]||'')};
+async function say(text){
+ text=(text||'').trim();if(!text)return;
+ const speaker=seg('spk');
+ try{await api('/api/chat',{session_id:sid,text,think:false,speaker,location:seg('side')});
+  status('已送出（'+uname(speaker)+'）：'+text);if($('text').value.trim()===text)$('text').value=''}
+ catch(e){status((e.message.includes('上一輪')?'⏳ ':'')+'送出失敗：'+e.message,true)}
+}
+$('send').onclick=()=>say($('text').value);
+$('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();say($('text').value)}});
+const QUICK=['我的筆在哪裡','把我的筆拿到桌面','把立可帶拿到桌面','可以','不行','把筆的預設位置改成A3','把筆放回原位','清理桌面','我先離開一下'];
+$('quick').append(el('span','muted','快速台詞'));
+for(const q of QUICK){const b=el('button',null,q);b.onclick=()=>say(q);$('quick').append(b)}
+function setDrawer(open){$('drawer').classList.toggle('open',open);$('drawerBtn').textContent=(open?'▼':'▲')+' 排練／控制';localStorage.setItem('demo-drawer',open?'1':'0');if(open)setTimeout(()=>$('text').focus(),0)}
+$('drawerBtn').onclick=()=>setDrawer(!$('drawer').classList.contains('open'));
+setDrawer(localStorage.getItem('demo-drawer')!=='0');
+/* ---------- projector mode ---------- */
+function setProjector(on,persist=true){
+ document.documentElement.classList.toggle('proj',on);if(persist)localStorage.setItem('demo-projector',on?'1':'0');
+ const b=$('projBtn');b.classList.toggle('on',on);b.textContent=on?'🖥 一般模式':'📽 投影模式';
+}
+$('projBtn').onclick=()=>setProjector(!document.documentElement.classList.contains('proj'));
+{const q=new URLSearchParams(location.search).get('projector');
+ // ?projector=1 / ?projector=0 overrides for this page load only; the button and P key persist.
+ if(q!=null)setProjector(q!=='0'&&q!=='false',false);else setProjector(localStorage.getItem('demo-projector')==='1',false)}
+const typing=t=>t&&(t.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(t.tagName));
+async function armControl(command){
+ try{await api('/api/arm-control',{session_id:sid,command});status({stop:'已暫停手臂',resume:'手臂繼續',abort:'已放棄，手臂把東西放回去'}[command])}
+ catch(e){status(e.message,true)}}
+$('armStop').onclick=()=>armControl('stop');$('armResume').onclick=()=>armControl('resume');$('armAbort').onclick=()=>armControl('abort');
+document.addEventListener('keydown',e=>{
+ // Esc = emergency pause, works even while typing: a spoken 「停」 can be lost in crowd noise.
+ if(e.key==='Escape'&&armNow==='BUSY'){e.preventDefault();armControl('stop');return}
+ // Space = 「直接說」: the backup when a noisy room drowns out the wake word.
+ if(e.code==='Space'&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&!typing(e.target)&&!(e.target&&e.target.tagName==='BUTTON')){
+  e.preventDefault();if(!$('vtalk').disabled)$('vtalk').click();return}
+ if((e.key==='p'||e.key==='P')&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&!typing(e.target)){e.preventDefault();$('projBtn').click()}
+ if(e.key==='F2'){e.preventDefault();setDrawer(!$('drawer').classList.contains('open'))}
+ if(e.altKey&&['1','2','3'].includes(e.key)){e.preventDefault();const v=['U_A','U_B',''][e.key-1];setSeg('spk',v);setSeg('side',{U_A:'A',U_B:'B'}[v]||'')}
+});
+$('newSess').onclick=async()=>{
+ const b=$('newSess');
+ if(!b._armed){b._armed=true;b.textContent='再按一次確認清空';setTimeout(()=>{b._armed=false;b.textContent='↺ 重新開始（清空記憶）'},3000);return}
+ b._armed=false;b.textContent='↺ 重新開始（清空記憶）';
+ try{await newSession();status('已開新會話，兩位使用者的記憶已清空')}catch(e){status(e.message,true)}
+};
+for(const k of ['A','B'])$('pres'+k).onclick=async()=>{
+ const uid=k==='A'?'U_A':'U_B',p=$('pres'+k)._p,away=!!(p&&p.present&&!p.away);
+ try{await api('/api/coordinator/presence',{user_id:uid,away});status(uname(uid)+(away?' 設為不在現場':' 設為在現場'))}catch(e){status(e.message,true)}
+};
+
+/* ---------- digital twin ---------- */
+const TWIN='http://localhost:8768/';
+$('twinBtn').onclick=()=>{const t=$('twin');const show=!t.classList.contains('show');t.classList.toggle('show',show);
+ if(show&&!t.querySelector('iframe')){const f=el('iframe');f.src=TWIN;f.title='3D 數位分身';t.append(f)}};
+$('twinClose').onclick=()=>$('twin').classList.remove('show');
+$('twinReload').onclick=()=>{const f=$('twin').querySelector('iframe');if(f)f.src=TWIN};
+(()=>{const t=$('twin'),bar=$('twinBar');let sx,sy,ox,oy;
+ bar.addEventListener('pointerdown',e=>{if(e.target.tagName==='BUTTON')return;const r=t.getBoundingClientRect();sx=e.clientX;sy=e.clientY;ox=r.left;oy=r.top;bar.setPointerCapture(e.pointerId);
+  t.style.right='auto';t.style.bottom='auto';t.style.left=ox+'px';t.style.top=oy+'px'});
+ bar.addEventListener('pointermove',e=>{if(sx==null)return;t.style.left=Math.max(0,ox+e.clientX-sx)+'px';t.style.top=Math.max(0,oy+e.clientY-sy)+'px'});
+ bar.addEventListener('pointerup',()=>{sx=null});
+})();
+
+/* ---------- start ---------- */
+setInterval(()=>{if(S){renderGrants(S.coordinator||{});$('sidText').textContent='會話 '+sid.slice(0,8)+(urlSid?'（網址指定）':'')}},500);
+$('sidText').title='點擊複製可跟隨此會話的網址';
+$('sidText').onclick=()=>{const u=location.origin+location.pathname+'?sid='+sid;navigator.clipboard?.writeText(u).then(()=>status('已複製：'+u),()=>status(u))};
+poll();
+</script>
+</body></html>

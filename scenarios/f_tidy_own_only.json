@@ -1,0 +1,76 @@
+{
+  "name": "f_tidy_own_only",
+  "description": "清理桌面只收發話者自己的物品",
+  "steps": [
+    {
+      "say": "把我的筆拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "objects": {
+          "P01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    },
+    {
+      "say": "把我的立可帶拿到桌面",
+      "speaker": "U_B",
+      "expect": {
+        "no_events": [
+          "permission_denied"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    },
+    {
+      "say": "清理桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          "arm_dispatch"
+        ],
+        "no_events": [
+          "permission_denied"
+        ],
+        "objects": {
+          "P01": {
+            "location": "A1"
+          },
+          "CT01": {
+            "location": "Workbrench"
+          }
+        },
+        "arm_objects": {
+          "P01": "A1",
+          "CT01": "Workbrench"
+        }
+      }
+    },
+    {
+      "say": "清理桌面",
+      "speaker": "U_B",
+      "expect": {
+        "events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          },
+          "P01": {
+            "location": "A1"
+          }
+        },
+        "arm_objects": {
+          "CT01": "B1"
+        }
+      }
+    }
+  ],
+  "requires_llm": false
+}

@@ -1,0 +1,35 @@
+{
+  "name": "h_context_isolation",
+  "description": "（需 LLM）兩人輪流說話，代名詞「它」只依本人記憶解析",
+  "requires_llm": true,
+  "steps": [
+    {
+      "say": "我的筆在哪裡",
+      "speaker": "U_A"
+    },
+    {
+      "say": "我的立可帶在哪裡",
+      "speaker": "U_B"
+    },
+    {
+      "say": "把它拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          "arm_dispatch"
+        ],
+        "no_events": [
+          "permission_denied"
+        ],
+        "objects": {
+          "P01": {
+            "location": "Workbrench"
+          },
+          "CT01": {
+            "location": "B1"
+          }
+        }
+      }
+    }
+  ]
+}

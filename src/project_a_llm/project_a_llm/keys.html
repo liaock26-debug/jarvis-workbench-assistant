@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>金鑰與通知設定</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --text:#e6edf3; --dim:#8b949e;
+          --ok:#3fb950; --warn:#d29922; --bad:#f85149; --accent:#58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:16px/1.5 "Segoe UI","Microsoft JhengHei",system-ui,sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 28px 20px 60px; }
+  h1 { margin:0 0 4px; font-size: 28px; }
+  .sub { color: var(--dim); margin-bottom: 20px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:18px; }
+  .summary { display:flex; gap:26px; flex-wrap:wrap; align-items:center; }
+  .big { font-size: 34px; font-weight: 700; }
+  .big small { font-size: 16px; color: var(--dim); font-weight: 400; }
+  .chip { display:inline-block; padding:2px 10px; border-radius:999px; font-size:13px; border:1px solid var(--line); margin:2px 4px 2px 0; }
+  .magazine { display:flex; gap:6px; align-items:flex-end; min-height:46px; }
+  .round { width:16px; height:42px; border-radius:8px 8px 3px 3px; background:var(--line); transition:.3s; }
+  .round.active { background:var(--ok); box-shadow:0 0 12px var(--ok); height:48px; }
+  .round.ready { background:#2ea04388; }
+  .round.cooldown { background:var(--warn); }
+  .round.exhausted, .round.invalid { background:var(--bad); opacity:.75; }
+  .round.disabled { background:#444; opacity:.5; }
+  .key { display:grid; grid-template-columns: 1fr auto; gap:10px 16px; padding:14px 0; border-top:1px solid var(--line); }
+  .key:first-child { border-top:0; }
+  .name { font-size:18px; font-weight:600; }
+  .mask { font-family: Consolas, monospace; color: var(--dim); margin-left:10px; }
+  .state { font-weight:600; }
+  .state.active, .state.ready { color: var(--ok); } .state.cooldown { color: var(--warn); }
+  .state.exhausted, .state.invalid { color: var(--bad); } .state.disabled { color: var(--dim); }
+  .meta { color: var(--dim); font-size: 14px; }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; align-items:flex-start; justify-content:flex-end; }
+  button { background:#21262d; color:var(--text); border:1px solid var(--line); border-radius:8px;
+           padding:6px 12px; font:inherit; font-size:14px; cursor:pointer; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background:#1f6feb; border-color:#1f6feb; font-size:16px; padding:9px 18px; }
+  button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  textarea, input { width:100%; background:#0d1117; color:var(--text); border:1px solid var(--line);
+           border-radius:8px; padding:10px; font:15px Consolas, monospace; }
+  textarea { height:92px; resize:vertical; -webkit-text-security: disc; }
+  textarea.show { -webkit-text-security: none; }
+  .row { display:grid; grid-template-columns: 1fr 220px; gap:12px; margin-bottom:10px; }
+  label { display:block; color:var(--dim); font-size:14px; margin-bottom:4px; }
+  #msg { min-height:24px; margin-top:8px; } #msg.bad { color:var(--bad); } #msg.ok { color:var(--ok); }
+  .note { color: var(--dim); font-size: 14px; } .note b { color: var(--text); }
+  .log div { font-size:14px; color:var(--dim); padding:2px 0; }
+  a { color: var(--accent); }
+  .empty { color:var(--dim); padding:18px 0; text-align:center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔑 Gemini 金鑰彈夾</h1>
+  <div class="sub">一把金鑰被限流或額度用完時，自動換下一把；全部用完才退回本機規則模式。　<a href="/demo">← 回展示看板</a></div>
+
+  <div class="panel summary">
+    <div><div class="big"><span id="usable">–</span> <small>/ <span id="total">–</span> 把可用</small></div>
+         <div class="meta">目前上膛：<span id="loaded">–</span>　上一輪使用：<span id="backend">–</span></div></div>
+    <div class="magazine" id="magazine"></div>
+    <div style="flex:1"><div class="meta">模型順序</div><div id="models"></div></div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <div><label>貼上金鑰（可一次貼多把，一行一把；內容預設遮蔽）</label>
+           <textarea id="keys" spellcheck="false" autocomplete="off" placeholder="AIza..."></textarea></div>
+      <div><label>名稱（選填，例如組員名字）</label><input id="label" maxlength="24" autocomplete="off">
+           <label style="margin-top:10px"><input type="checkbox" id="show" style="width:auto"> 顯示輸入內容</label></div>
+    </div>
+    <button class="primary" id="add">裝進彈夾</button>
+    <div id="msg"></div>
+    <div class="note">金鑰只存在這台電腦的 <b id="envfile">.env</b>，頁面只會顯示頭尾 4 碼。
+      到 <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> 取得金鑰。</div>
+  </div>
+
+  <div class="panel"><div id="list"><div class="empty">讀取中…</div></div></div>
+
+  <div class="panel">
+    <div class="meta" style="margin-bottom:6px">最近換彈紀錄</div>
+    <div class="log" id="log"><div>尚無紀錄</div></div>
+  </div>
+
+  <h1 style="margin-top:34px">💬 Discord 通知</h1>
+  <div class="sub">物主不在現場時，機器人會在 Discord 頻道問他可不可以出借；他按 ✅／❌ 或回覆「可以／不行」。</div>
+
+  <div class="panel">
+    <div class="summary" style="margin-bottom:14px">
+      <div><div class="big" id="dstate" style="font-size:24px">讀取中…</div><div class="meta" id="dmeta"></div></div>
+    </div>
+    <div class="row">
+      <div><label>Bot Token（只存在這台電腦，送出後不會再顯示）</label>
+           <input id="dtoken" type="password" autocomplete="off" placeholder="已設定時可留空，表示沿用"></div>
+      <div><label>頻道 ID（純數字）</label><input id="dchannel" inputmode="numeric" autocomplete="off"></div>
+    </div>
+    <div class="row" style="grid-template-columns:1fr 1fr">
+      <div><label><span id="dnameA">員工A</span> 的 Discord 使用者 ID（選填）</label><input id="duserA" inputmode="numeric" autocomplete="off"></div>
+      <div><label><span id="dnameB">員工B</span> 的 Discord 使用者 ID（建議填）</label><input id="duserB" inputmode="numeric" autocomplete="off"></div>
+    </div>
+    <button class="primary" id="dsave">儲存並驗證</button>
+    <button id="dtest">傳一則測試訊息</button>
+    <button class="danger" id="dclear">停用 Discord</button>
+    <div id="dmsg" style="min-height:24px;margin-top:8px"></div>
+    <div class="note" id="dinvite" style="display:none">把機器人加進你們的伺服器：<a id="dinvitelink" target="_blank" rel="noopener">開啟邀請連結</a>（選伺服器 → 授權）。</div>
+  </div>
+
+  <div class="panel note">
+    <b>第一次設定（約 5 分鐘）</b>
+    <ol style="margin:8px 0 0; padding-left:22px; line-height:1.9">
+      <li>到 <a href="https://discord.com/developers/applications" target="_blank" rel="noopener">Discord Developer Portal</a> 按 <b>New Application</b>，取個名字。</li>
+      <li>左側 <b>Bot</b> 頁：按 <b>Reset Token</b> 複製 Token，貼到上面。再把同一頁的 <b>Message Content Intent</b> 打開（要讀「可以／不行」的文字回覆才需要；只用 ✅／❌ 可不開）。</li>
+      <li>在 Discord 裡開好一個頻道。到 <b>使用者設定 → 進階 → 開發者模式</b> 打開後，對頻道按右鍵 <b>複製頻道 ID</b>，貼到上面。</li>
+      <li>按 <b>儲存並驗證</b>。Token 正確的話，這裡會出現邀請連結；點它把機器人加進伺服器，再按一次驗證。</li>
+      <li>對物主的頭像按右鍵 <b>複製使用者 ID</b> 填進對應欄位：訊息會 @ 他（手機才會跳通知），而且只有他本人能批准。</li>
+      <li>按 <b>傳一則測試訊息</b>，頻道裡看到訊息和 ✅ ❌ 就完成了。</li>
+    </ol>
+  </div>
+
+  <div class="panel note">
+    <b>注意：</b>Gemini 的額度是算在「Google Cloud 專案」上，不是算在金鑰上。同一個專案開很多把金鑰，額度不會變多；
+    要讓彈夾有效，每把金鑰必須來自不同專案（例如每位組員用自己的帳號各開一把）。
+    為了規避限額而刻意建立多個帳號或專案可能違反 Google 的使用條款，請只放組員各自原本就有的金鑰；最穩的做法仍是在其中一個專案啟用付費。
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const STATE = {active:'🟢 上膛中', ready:'待命', cooldown:'⏳ 冷卻中', exhausted:'🔴 今日額度用完', invalid:'❌ 無效', disabled:'已停用'};
+let busy = false;
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function wait(sec) { return sec > 3600 ? Math.round(sec / 3600) + ' 小時' : sec > 90 ? Math.round(sec / 60) + ' 分鐘' : sec + ' 秒'; }
+function clock(ts) { return ts ? new Date(ts * 1000).toLocaleTimeString('zh-TW', {hour12:false}) : '—'; }
+
+async function api(body) {
+  const res = await fetch('/api/keys', body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)} : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '請求失敗');
+  return data;
+}
+function say(text, kind) { $('msg').textContent = text; $('msg').className = kind || ''; }
+
+function render(d) {
+  $('usable').textContent = d.usable; $('total').textContent = d.total;
+  $('backend').textContent = d.backend || '尚未使用';
+  $('envfile').textContent = d.persistent ? d.env_file : '（未找到 .env，重啟後不會保留）';
+  const loaded = d.keys.find(k => k.loaded);
+  $('loaded').textContent = loaded ? loaded.label : '（空）';
+  const mag = $('magazine'); mag.replaceChildren(...d.keys.map(k => { const r = el('div', 'round ' + k.state); r.title = k.label; return r; }));
+  $('models').replaceChildren(...d.models.map(m => {
+    const known = !d.available_models.length || d.available_models.includes(m);
+    const c = el('span', 'chip', (known ? '' : '⚠ ') + m); if (!known) { c.style.color = 'var(--warn)'; c.title = '這把金鑰的模型清單裡沒有這個名稱'; } return c; }));
+  const list = $('list');
+  if (!d.keys.length) { list.replaceChildren(el('div', 'empty', '彈夾是空的。貼上第一把金鑰就能啟用 Gemini。')); }
+  else list.replaceChildren(...d.keys.map((k, i) => {
+    const row = el('div', 'key'), left = el('div'), right = el('div', 'actions');
+    const head = el('div'); head.append(el('span', 'name', (i + 1) + '. ' + k.label), el('span', 'mask', k.masked));
+    left.append(head, el('div', 'state ' + k.state, STATE[k.state] || k.state));
+    for (const b of k.blocked) left.append(el('div', 'meta', `${b.model}：${b.reason}，約 ${wait(b.seconds)}後恢復`));
+    if (k.invalid) left.append(el('div', 'meta', k.invalid));
+    left.append(el('div', 'meta', `成功 ${k.uses} 次 · 被擋 ${k.failures} 次 · 最後使用 ${clock(k.last_used)}` + (k.checked ? ` · 已驗證 ${clock(k.checked)}` : '')));
+    const btn = (text, action, cls) => { const b = el('button', cls, text); b.onclick = () => act({action, id: k.id}, action === 'remove' ? `確定移除「${k.label}」？` : ''); right.append(b); };
+    if (!k.loaded) btn('上膛', 'select');
+    btn('驗證', 'check'); btn('重置', 'reset');
+    btn(k.enabled ? '停用' : '啟用', k.enabled ? 'disable' : 'enable');
+    btn('↑', 'up'); btn('↓', 'down'); btn('移除', 'remove', 'danger');
+    row.append(left, right); return row; }));
+  $('log').replaceChildren(...(d.rotations.length ? d.rotations.slice().reverse().map(r =>
+    el('div', '', `${clock(r.at)}　${r.key} 在 ${r.model}：${r.reason} → 換下一把`)) : [el('div', '', '尚無紀錄')]));
+}
+
+async function act(body, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  try { const d = await api(body); render(d);
+    if (d.result) say(d.result.ok ? '✅ 金鑰有效' : (d.result.ok === false ? '❌ ' : '⚠ ') + d.result.error, d.result.ok ? 'ok' : 'bad'); else say('');
+  } catch (e) { say(e.message, 'bad'); }
+}
+
+$('show').onchange = e => $('keys').classList.toggle('show', e.target.checked);
+$('add').onclick = async () => {
+  const lines = $('keys').value.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) return say('請先貼上金鑰', 'bad');
+  busy = true; let ok = 0; const notes = [];
+  for (const [i, key] of lines.entries()) {
+    const base = $('label').value.trim();
+    try { const d = await api({action:'add', key, label: base && lines.length > 1 ? `${base} ${i + 1}` : base}); render(d); ok++;
+      if (d.result && d.result.ok === false) notes.push(`第 ${i + 1} 把：Google 說無效`);
+      else if (d.result && d.result.ok === null) notes.push(`第 ${i + 1} 把：已加入但暫時無法驗證`);
+    } catch (e) { notes.push(`第 ${i + 1} 把：${e.message}`); }
+  }
+  busy = false; $('keys').value = ''; $('label').value = '';
+  say(`已加入 ${ok} 把。` + notes.join('；'), notes.length ? 'bad' : 'ok');
+};
+
+// ---- Discord ----
+let dfilled = false;
+async function dapi(body) {
+  const res = await fetch('/api/discord', body ? {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)} : {});
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || '請求失敗');
+  return data;
+}
+function dsay(text, kind) { $('dmsg').textContent = text; $('dmsg').style.color = kind === 'ok' ? 'var(--ok)' : kind === 'bad' ? 'var(--bad)' : ''; }
+function drender(d) {
+  const c = d.check;
+  $('dstate').textContent = !d.token_set ? '尚未設定（目前用畫面上的模擬手機）'
+    : c && c.ok ? `🟢 已連線：機器人「${c.bot_name}」→ #${c.channel_name}` : '🟡 已填 Token，但還不能用';
+  $('dstate').style.color = c && c.ok ? 'var(--ok)' : d.token_set ? 'var(--warn)' : 'var(--dim)';
+  $('dmeta').textContent = (c && c.error) || d.last_error || (d.users.U_B ? '' : (d.token_set ? '尚未填物主的使用者 ID：頻道裡任何人都能按同意。' : ''));
+  $('dnameA').textContent = d.names.U_A || '員工A'; $('dnameB').textContent = d.names.U_B || '員工B';
+  if (c && c.invite) { $('dinvite').style.display = ''; $('dinvitelink').href = c.invite; } else $('dinvite').style.display = 'none';
+  if (!dfilled) { $('dchannel').value = d.channel_id; $('duserA').value = d.users.U_A; $('duserB').value = d.users.U_B; dfilled = true; }
+}
+async function dact(body, okText) {
+  try { const d = await dapi(body); drender(d);
+    if (d.result && d.result !== 'sent') dsay(d.result, 'bad');
+    else if (d.check && !d.check.ok && body.action !== 'clear') dsay(d.check.error, 'bad');
+    else dsay(okText, 'ok');
+  } catch (e) { dsay(e.message, 'bad'); }
+}
+$('dsave').onclick = () => { dact({action:'save', token: $('dtoken').value.trim(), channel_id: $('dchannel').value.trim(),
+  users: {U_A: $('duserA').value.trim(), U_B: $('duserB').value.trim()}}, '已儲存，連線正常。'); $('dtoken').value = ''; };
+$('dtest').onclick = () => dact({action:'test'}, '測試訊息已送出，請看 Discord 頻道。');
+$('dclear').onclick = () => { if (confirm('停用 Discord，改回畫面上的模擬手機？')) { dfilled = false; dact({action:'clear'}, '已停用。'); } };
+dapi().then(drender).catch(e => dsay(e.message, 'bad'));
+
+async function poll() { if (!busy) { try { render(await api()); } catch (e) { say(e.message, 'bad'); } } }
+poll(); setInterval(poll, 2000);
+</script>
+</body>
+</html>

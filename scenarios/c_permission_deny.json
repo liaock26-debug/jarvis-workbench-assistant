@@ -1,0 +1,74 @@
+{
+  "name": "c_permission_deny",
+  "description": "員工B 當面說「不行」：拒絕，立可帶不動",
+  "steps": [
+    {
+      "say": "我的立可帶在哪裡",
+      "speaker": "U_B"
+    },
+    {
+      "say": "把立可帶拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "voice",
+            "owner": "U_B"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        },
+        "coordinator": [
+          {
+            "requester": "U_A",
+            "owner": "U_B",
+            "object_ids": [
+              "CT01"
+            ],
+            "state": "pending",
+            "channel": "voice"
+          }
+        ]
+      }
+    },
+    {
+      "say": "不行",
+      "speaker": "U_B",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_decision",
+            "decision": "denied"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        },
+        "arm_objects": {
+          "CT01": "B1"
+        },
+        "coordinator": [
+          {
+            "object_ids": [
+              "CT01"
+            ],
+            "state": "denied"
+          }
+        ]
+      }
+    }
+  ],
+  "requires_llm": false
+}

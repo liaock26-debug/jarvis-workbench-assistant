@@ -1,0 +1,41 @@
+{
+  "name": "demo_discord_fallback",
+  "description": "Discord 失靈備案：物主回來後當面同意",
+  "requires_llm": true,
+  "steps": [
+    {
+      "say": "我的立可帶在哪裡",
+      "speaker": "U_B"
+    },
+    {
+      "say": "我先離開一下",
+      "speaker": "U_B"
+    },
+    {
+      "say": "把立可帶拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "mock"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "我回來了，立可帶可以借給員工A",
+      "speaker": "U_B",
+      "expect": {
+        "objects": {
+          "CT01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    }
+  ]
+}

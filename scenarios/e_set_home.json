@@ -1,0 +1,51 @@
+{
+  "name": "e_set_home",
+  "description": "改預設位置為 A3 後歸位：P01 現址與 home 都是 A3",
+  "steps": [
+    {
+      "say": "把我的筆拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "objects": {
+          "P01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    },
+    {
+      "say": "把筆的預設位置改成A3",
+      "speaker": "U_A",
+      "expect": {
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "P01": {
+            "location": "Workbrench",
+            "home_location": "A3"
+          }
+        }
+      }
+    },
+    {
+      "say": "把筆放回原位",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "P01": {
+            "location": "A3",
+            "home_location": "A3"
+          }
+        },
+        "arm_objects": {
+          "P01": "A3"
+        }
+      }
+    }
+  ],
+  "requires_llm": false
+}

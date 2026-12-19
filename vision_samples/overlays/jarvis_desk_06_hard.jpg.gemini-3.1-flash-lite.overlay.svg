@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1152" height="864" viewBox="0 0 1152 864">
+<image href="../jarvis_desk_06_hard.jpg" x="0" y="0" width="1152" height="864"/>
+<rect x="536.8" y="190.1" width="273.0" height="57.9" fill="none" stroke="#ff3b30" stroke-width="3"/>
+<line x1="536.8" y1="219.0" x2="809.8" y2="219.0" stroke="#ff3b30" stroke-width="2"/>
+<circle cx="673.3" cy="219.0" r="4" fill="#ff3b30"/>
+<text x="536.8" y="184.1" font-size="20" font-family="sans-serif" fill="#ff3b30" stroke="black" stroke-width="3" paint-order="stroke">麥克筆 黑色 (新)</text>
+<rect x="194.7" y="180.6" width="288.0" height="179.7" fill="none" stroke="#34c759" stroke-width="3"/>
+<line x1="194.7" y1="270.4" x2="482.7" y2="270.4" stroke="#34c759" stroke-width="2"/>
+<circle cx="338.7" cy="270.4" r="4" fill="#34c759"/>
+<text x="194.7" y="174.6" font-size="20" font-family="sans-serif" fill="#34c759" stroke="black" stroke-width="3" paint-order="stroke">訂書機 黑色 (新)</text>
+<rect x="561.0" y="286.0" width="174.0" height="127.9" fill="none" stroke="#007aff" stroke-width="3"/>
+<circle cx="648.0" cy="349.9" r="4" fill="#007aff"/>
+<text x="561.0" y="280.0" font-size="20" font-family="sans-serif" fill="#007aff" stroke="black" stroke-width="3" paint-order="stroke">滑鼠 灰色 (新)</text>
+<rect x="207.4" y="380.2" width="296.1" height="131.3" fill="none" stroke="#ff9500" stroke-width="3"/>
+<line x1="207.3" y1="445.8" x2="503.4" y2="445.8" stroke="#ff9500" stroke-width="2"/>
+<circle cx="355.4" cy="445.8" r="4" fill="#ff9500"/>
+<text x="207.4" y="374.2" font-size="20" font-family="sans-serif" fill="#ff9500" stroke="black" stroke-width="3" paint-order="stroke">筆 藍色 = P01</text>
+<rect x="736.1" y="346.5" width="284.5" height="260.9" fill="none" stroke="#af52de" stroke-width="3"/>
+<circle cx="878.4" cy="476.9" r="4" fill="#af52de"/>
+<text x="736.1" y="340.5" font-size="20" font-family="sans-serif" fill="#af52de" stroke="black" stroke-width="3" paint-order="stroke">紙盒 棕色 (新)</text>
+<rect x="456.2" y="465.7" width="142.8" height="89.9" fill="none" stroke="#00c7be" stroke-width="3"/>
+<circle cx="527.6" cy="510.6" r="4" fill="#00c7be"/>
+<text x="456.2" y="459.7" font-size="20" font-family="sans-serif" fill="#00c7be" stroke="black" stroke-width="3" paint-order="stroke">橡皮擦 白色 = E01</text>
+<rect x="245.4" y="568.5" width="456.2" height="132.2" fill="none" stroke="#ffcc00" stroke-width="3"/>
+<line x1="245.4" y1="634.6" x2="701.6" y2="634.6" stroke="#ffcc00" stroke-width="2"/>
+<circle cx="473.5" cy="634.6" r="4" fill="#ffcc00"/>
+<text x="245.4" y="562.5" font-size="20" font-family="sans-serif" fill="#ffcc00" stroke="black" stroke-width="3" paint-order="stroke">直尺 銀色 (新)</text>
+<text x="8" y="854" font-size="20" fill="white" stroke="black" stroke-width="3" paint-order="stroke" font-family="sans-serif">gemini-3.1-flash-lite 6245 ms, 7 objects</text></svg>

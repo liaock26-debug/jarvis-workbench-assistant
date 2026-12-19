@@ -1,0 +1,49 @@
+{
+  "name": "i2_borrow_natural",
+  "description": "（需 LLM）口語借用：「可以跟員工B借一下立可帶嗎」、物主口語同意",
+  "requires_llm": true,
+  "steps": [
+    {
+      "say": "嗨，我在座位上",
+      "speaker": "U_B"
+    },
+    {
+      "say": "我可以跟員工B借一下立可帶嗎？幫我拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "voice",
+            "owner": "U_B"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        }
+      }
+    },
+    {
+      "say": "好啊，拿去用吧，記得還我",
+      "speaker": "U_B",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_decision",
+            "decision": "approved"
+          }
+        ],
+        "objects": {
+          "CT01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    }
+  ]
+}

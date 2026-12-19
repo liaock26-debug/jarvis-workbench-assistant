@@ -1,0 +1,52 @@
+{
+  "name": "d2_permission_remote_deny",
+  "description": "遠端拒絕：主動通知借用人，立可帶不動",
+  "steps": [
+    {
+      "say": "把立可帶拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "mock"
+          }
+        ]
+      }
+    },
+    {
+      "coordinator_reply": "deny",
+      "match": {
+        "object_ids": [
+          "CT01"
+        ]
+      },
+      "wait": {
+        "event": {
+          "kind": "announcement",
+          "text": "re:不方便"
+        },
+        "timeout": 30
+      },
+      "expect": {
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        },
+        "coordinator": [
+          {
+            "object_ids": [
+              "CT01"
+            ],
+            "state": "denied"
+          }
+        ]
+      }
+    }
+  ],
+  "requires_llm": false
+}

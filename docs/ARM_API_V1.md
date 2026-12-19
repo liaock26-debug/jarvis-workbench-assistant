@@ -17,6 +17,8 @@
 | place | /command | object_id、target_location | 限定目標 `Workbrench, Place_L, Place_R`；放下並確認後更新 DB |
 | store | /command | 選填 `object_ids`（預設空=全部） | 相機先掃描 `Workbrench`（發 `workspace_scanned` 回報空桌面／未知異物），查 SQLite 最新 `home_location` 逐件歸位 `A1–B4` 並更新 DB |
 | home | /command | 無 | 空夾爪回待命姿態，不是重新校正 |
+| photo（2026-12-19 新增） | /command | location（固定 `Workbrench`） | 空夾爪移到教好的「桌面拍照姿態」、觸發手眼相機、回待命姿態；**照片本身不走 ROS，另外以 HTTP 送到主控 `/api/camera`**。見 3.4 節 |
+| （選填欄位）hints | /command | pick／place／handover：單一物件；store：`{object_id: hint}` | 從照片登記的新物品附上的夾取提示（`name_en`、`xy_mm`、`yaw_deg`、`width_mm`），手臂從沒教過這件物品時用；模擬器忽略。見 3.5 節 |
 | stop | /control | 無 | 緊急暫停目前運動（進入 `PAUSED`，夾爪維持原狀不鬆開） |
 | resume | /control | 無 | 從 `PAUSED` 繼續執行當前任務 |
 | abort | /control | 無 | 放棄暫停／進行中任務；若夾爪持物則自動安全放回原位／工作區並更新 DB，再回 `HOME`（`outcome="ABORTED"`） |
@@ -121,6 +123,51 @@ JSON 放在 String.data，不是自訂 ROS message。所有端點使用同一 RO
 
 模擬待命 TCP 為 [0,0.28,0.42] m。真實控制器的「校正／歸零」必須由手臂組定義獨立的上電校正程序，不能透過此 home 偷換成高風險的重新校正。
 
+### 3.4 拍桌面照片 photo（2026-12-19 新增，可選擴充）
+
+使用者說「Jarvis，看一下桌上有什麼」時，主控送出：
+
+```json
+{"schema_version":"1.0","request_id":"photo-001","command":"photo","sent_at":1795392030.0,"timeout_sec":120,"user_id":"U_A","location":"Workbrench"}
+```
+
+| 項目 | 規則 |
+| --- | --- |
+| 必填 | 共同欄位＋ `location`，目前只接受 `Workbrench`（其他值回 `UNKNOWN_LOCATION`）；不可帶 object_id／source_location／target_location |
+| 前提 | IDLE 且夾爪空（持物回 `GRIPPER_OCCUPIED`），與 home 相同 |
+| 動作 | 移到**事先教好、固定不變的拍照姿態**（桌面正上方）→ 觸發手眼相機 → 回待命姿態。拍照姿態必須和平面校正時完全相同，否則像素換算的座標失準 |
+| 照片怎麼送 | **不經 ROS topic**。相機收圖程式（在 Windows、WSL 外執行）把原始影像 `POST http://127.0.0.1:<chat port>/api/camera`，body 是影像位元組，`Content-Type: image/jpeg`（或 png／webp），可加 `X-Camera-Source: 名稱`。主控只接受本機請求，上限 8 MB（`PROJECT_A_CAMERA_MAX_BYTES`） |
+| 事件 | accepted → phase_changed（模擬器：`MOVING_TO_PHOTO_POSE`、`CAPTURING`、`RETURNING_HOME`）→ **選填** `photo_captured` → `task_completed`（`object_id=null`）。主控以 task_completed 判斷動作完成，再等一張「比這次請求新」的照片（最多 15 秒，`PROJECT_A_CAMERA_WAIT`） |
+| photo_captured（選填） | `location`、`delivered`（照片是否已送達主控）、`image_bytes`、`reason`、`evidence`。真實手臂可以不發；若發 `delivered=false`，主控不再等 15 秒，直接回報看不到桌面 |
+| 失敗 | 相機逾時回 `CAMERA_TIMEOUT`（FAILED）。手臂不支援 photo（回 `INVALID_COMMAND`）或手臂串聯關閉時，主控改用收件匣裡 30 秒內的最新照片（`PROJECT_A_CAMERA_MAX_AGE`），沒有就說「我現在看不到桌面」且不登記任何東西 |
+
+`project_a_arm_node.protocol.validate_message(..., allow_photo=True)` 才接受 photo；預設（含 `lan_gateway`、`robot_executor`）仍拒絕，實體手臂端要自己實作後再開啟。模擬器拍照姿態 TCP 為 [0,-0.21,0.48] m，並把 `PROJECT_A_SIM_CAMERA_IMAGE` 指定的圖檔（每次重讀）用同樣的 `/api/camera` 送給主控。
+
+模擬器找主控埠的順序：`PROJECT_A_CHAT_PORT` → `CHAT_PORT` → `PROJECT_A_STACK_INFO` 指向的 stack.json 裡的 `chat_port` → 8767。示範時最簡單的用法是 `scripts/run_demo.sh start --camera <照片>`（Windows：`scripts\run_demo.cmd camera <照片>`），它會設定 `PROJECT_A_SIM_CAMERA_IMAGE`、`PROJECT_A_STACK_INFO`，若 `config/vision_calibration.json` 存在（且沒另設 `PROJECT_A_VISION_CALIBRATION`）也一併載入平面校正，並在啟動與 `status` 時印出「模擬相機」一行。`GET /api/camera` 只回狀態不回影像：`available`、`vision{module, fake, fake_path, calibration_path, calibrated, calibration_error, sim_camera_image}`，有照片時另有 `age_sec`、`source`、`mime`、`size`、`received_at`。
+
+### 3.5 新物品的夾取提示 hints（2026-12-19 新增，選填）
+
+從照片登記的物品（id 形如 `N01`）在 pick／place／handover／store 命令裡多帶 `hints`，讓從沒教過這件物品的手臂找得到、夾得起來：
+
+```json
+{"schema_version":"1.0","request_id":"move-002","command":"handover","sent_at":1795392040.0,"object_id":"N01","source_location":"A2","target_location":"Workbrench",
+ "hints":{"name_en":"scissors","xy_mm":[0.0,460.0],"yaw_deg":90.0,"width_mm":15.0}}
+```
+
+```json
+{"schema_version":"1.0","request_id":"store-002","command":"store","sent_at":1795392050.0,"object_ids":["P01","N01"],
+ "hints":{"N01":{"name_en":"scissors","xy_mm":[0.0,460.0],"yaw_deg":90.0,"width_mm":15.0}}}
+```
+
+| 欄位 | 意義 |
+| --- | --- |
+| name_en | 視覺模型給的英文名，≤64 字（給手臂端的辨識器參考） |
+| xy_mm | 拍照當時在**手臂基座座標**桌面平面上的中心 [x, y]（mm），由平面校正換算；物品之後被搬過就只是「最後看到的位置」 |
+| yaw_deg | 夾爪閉合方向（基座 XY 平面，自 +X 轉向 +Y，折到 (-90, 90]） |
+| width_mm | 夾爪要夾住的短邊寬度（mm，請自行加間隙） |
+
+規則：hints 全部欄位選填；未知欄位、非數字、超出範圍（xy_mm 各 ±5000、yaw_deg ±360、width_mm 0–1000、store 最多 32 個物件）回 `INVALID_REQUEST`；home／photo／retrieve 帶 hints 也回 `INVALID_REQUEST`。示範種子物品（P01 等）不帶 hints。模擬器不使用 hints。若實體手臂端的驗證程式尚未更新，主控可設 `PROJECT_A_ARM_HINTS=0` 暫停送出 hints。
+
 ## 4. 控制命令：停止、取消與恢復
 
 control Topic 使用相同 schema_version、request_id、sent_at，**不接受 timeout_sec、user_id 或動作位置欄位**。
@@ -191,6 +238,7 @@ boot_id 在每次程序啟動改變；seq 在該 boot 遞增；timestamp 為發�
 | object_found | object_id、location、evidence；通過來源影像檢查 |
 | pick_completed | object_id、source_location、held_object；取物並抬起完成 |
 | place_completed | object_id、target_location、verified=true；釋放且放置檢查通過 |
+| photo_captured（選填，photo 專用） | location、delivered、image_bytes、reason、evidence；相機已拍照，`delivered` 表示照片是否已送達主控 `/api/camera` |
 | task_completed | outcome、command、object_id（home 為 null）、object_location、held_object、error、physical_completion、terminal=true |
 | control_completed | command、held_object、terminal=true；只完成控制請求，原動作終態是另一事件 |
 

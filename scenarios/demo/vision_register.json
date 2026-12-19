@@ -1,0 +1,88 @@
+{
+  "name": "vision_register",
+  "description": "員工A 請 Jarvis 看桌面：手臂拍照、辨識出筆與兩樣新東西並登記給員工A；再看一次不重複登記；員工B 要拿剪刀被權限擋下；員工A 清理桌面後三樣都回到收納格。需以 PROJECT_A_SIM_CAMERA_IMAGE、PROJECT_A_VISION_FAKE、PROJECT_A_VISION_CALIBRATION 啟動（不呼叫 Gemini）。",
+  "requires_llm": false,
+  "steps": [
+    {
+      "vision_fixture": {
+        "image": "scenarios/demo/vision_register/desk.png",
+        "detections": "scenarios/demo/vision_register/desk_detect.json",
+        "calibration": "scenarios/demo/vision_register/calibration.json"
+      }
+    },
+    {
+      "say": "把我的筆拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": ["arm_dispatch"],
+        "no_events": ["permission_denied"],
+        "objects": {"P01": {"location": "Workbrench", "home_location": "A1"}},
+        "arm_objects": {"P01": "Workbrench"}
+      }
+    },
+    {
+      "say": "看一下桌上有什麼",
+      "speaker": "U_A",
+      "timeout": 90,
+      "expect": {
+        "events": [
+          "vision_start",
+          {"kind": "arm_dispatch", "command.command": "photo", "command.location": "Workbrench"},
+          {"kind": "arm_progress", "result.event": "photo_captured", "result.delivered": true},
+          {"kind": "vision_result", "ok": true, "known": 1, "new": 2, "duplicate": 0, "photo": "arm_photo"},
+          {"kind": "object_registered", "name": "剪刀", "owner": "U_A", "home_location": "A2"},
+          {"kind": "object_registered", "name": "便利貼", "owner": "U_A", "home_location": "A3"},
+          "reply_templated"
+        ],
+        "no_events": ["model_start", "permission_denied", "identity_required"],
+        "reply": "^好的，我看一下桌面。我看到桌上有三樣東西：你的筆，還有兩樣新的：紅色剪刀和黃色便利貼。我已經登記成你的，剪刀之後會收在 A2，便利貼收在 A3。$",
+        "objects": {
+          "N01": {"name": "剪刀", "owner": "U_A", "location": "Workbrench", "home_location": "A2"},
+          "N02": {"name": "便利貼", "owner": "U_A", "location": "Workbrench", "home_location": "A3"},
+          "P01": {"location": "Workbrench"}
+        },
+        "arm_objects": {"N01": "Workbrench", "N02": "Workbrench", "P01": "Workbrench"}
+      }
+    },
+    {
+      "say": "幫我看桌上多了什麼",
+      "speaker": "U_A",
+      "timeout": 90,
+      "expect": {
+        "events": [{"kind": "vision_result", "ok": true, "new": 0, "duplicate": 2}],
+        "no_events": ["object_registered", "model_start"],
+        "reply": "之前已經登記過了，這次不重複登記",
+        "objects": {"N03": {"object_id": null}, "N01": {"location": "Workbrench"}}
+      }
+    },
+    {
+      "say": "把剪刀拿到桌面",
+      "speaker": "U_B",
+      "expect": {
+        "events": [{"kind": "permission_denied", "owner": "U_A", "asked_via": "voice"}],
+        "no_events": ["arm_dispatch"],
+        "reply": "剪刀是員工A的",
+        "coordinator": [{"requester": "U_B", "owner": "U_A", "object_ids": ["N01"], "state": "pending"}],
+        "objects": {"N01": {"location": "Workbrench", "owner": "U_A"}},
+        "arm_objects": {"N01": "Workbrench"}
+      }
+    },
+    {
+      "say": "清理桌面",
+      "speaker": "U_A",
+      "timeout": 180,
+      "expect": {
+        "events": [{"kind": "arm_dispatch", "command.command": "store"}],
+        "no_events": ["permission_denied"],
+        "reply": "桌面整理好了",
+        "settle": 15,
+        "objects": {
+          "P01": {"location": "A1"},
+          "N01": {"location": "A2", "home_location": "A2"},
+          "N02": {"location": "A3", "home_location": "A3"}
+        },
+        "arm_objects": {"P01": "A1", "N01": "A2", "N02": "A3"}
+      }
+    }
+  ]
+}
