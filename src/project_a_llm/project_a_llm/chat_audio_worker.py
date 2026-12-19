@@ -23,6 +23,33 @@ ASR_CONTEXT = os.getenv(
     "看一下桌上有什麼、掃描桌面、拍照、登記、新的東西。")
 
 
+def _letters(text):
+    return re.sub(r"[\W_]+", "", text or "").lower()
+
+
+def context_echo(text, context=None):
+    """True when the recogniser returned (part of) its own context prompt instead of speech.
+
+    Qwen3-ASR does this on long stretches of noise: 「工作台助理 Jarvis。使用者：員工A、員工B。物品：…」.
+    Short commands are never treated as an echo even though they appear in the prompt
+    (「清理桌面」); a longer transcript is one when most of it is copied from the prompt in runs of
+    four or more characters.
+    """
+    import difflib
+
+    context = ASR_CONTEXT if context is None else context
+    said, prompt = _letters(text), _letters(context)
+    if len(said) < 8 or not prompt:
+        return False
+    items = {_letters(item) for item in re.split(r"[、。：:，,]", context)}
+    if said in items:
+        return False  # one command of the prompt's list said on its own: 「看一下桌上有什麼」
+    if said in prompt:
+        return True
+    blocks = difflib.SequenceMatcher(None, said, prompt, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in blocks if block.size >= 4) >= 0.7 * len(said)
+
+
 # Short utterances that must stop the arm / Jarvis at once, also while Jarvis is speaking.
 STOP_WORDS = re.compile(r"(停下來|停止|暫停|等一下|等等|停|stop)", re.I)
 # Words the monitor reacts to while a turn runs: stop first (safety), then resume / abort a paused arm.
@@ -110,7 +137,10 @@ class AudioInput:
         command = json.loads(os.getenv("PROJECT_A_VOICE_CAPTURE_COMMAND", "null")) or [
             "parec", "--raw", "--latency-msec=100", "--format=s16le", "--channels=1", "--rate=16000", "--device", source
         ]
-        self.proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # stdin=DEVNULL: the capture program must never read this worker's command pipe (ffmpeg
+        # reads stdin for key presses by default and ate parts of JSON commands, 2026-12-19).
+        self.proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE)
         threading.Thread(target=self.read, daemon=True).start()
 
     def effective_threshold(self) -> float:
@@ -161,8 +191,10 @@ class AudioInput:
                         if self.spotter.accept(kws_samples):
                             self.enabled = False
                             self.wake_at = time.monotonic()
-                            # Do not feed the wake word itself back into Chinese ASR.
-                            self.wake_seq = self.seq
+                            # The spotter fires about 0.42 s (0.35-0.8 s) after "Jarvis" ends (measured
+                            # 2026-12-19), so the command may already have begun: start 0.3 s earlier,
+                            # which is still after the wake word in nearly every case.
+                            self.wake_seq = max(0, self.seq - int(os.getenv("PROJECT_A_WAKE_REWIND_FRAMES", "3")))
                             self.last_hit = time.time()
                             self.hit_count += 1
                             emit("wake", keyword=self.spotter.keyword)
@@ -203,7 +235,11 @@ class AudioInput:
             utterance = np.clip(utterance * gain, -1.0, 1.0)
         return utterance, time.time() - silence * 0.1
 
-    def capture(self, timeout=15, *, use_wake_buffer=True, settings=None, on_partial=None, on_endpoint=None):
+    def capture(self, timeout=15, *, use_wake_buffer=True, settings=None, on_partial=None, on_endpoint=None,
+                forced=False):
+        """Record one utterance. ``forced`` (push-to-talk): the person has said they are talking, so
+        the noise-adapted threshold is lowered and, if no speech start is found before the timeout,
+        the last few seconds go to the recogniser anyway instead of being dropped as "empty"."""
         if settings is None:
             if __package__:
                 from .voice_capture import load_settings
@@ -220,6 +256,8 @@ class AudioInput:
             cursor = self.wake_seq if use_wake_buffer and time.monotonic() - self.wake_at < 2 else self.seq
             self.wake_at = 0
         chunks, pre = [], deque(maxlen=3 + min_frames)
+        heard = deque(maxlen=round(float(os.getenv("PROJECT_A_PTT_KEEP_SECONDS", "6")) * 10))
+        forced_factor = float(os.getenv("PROJECT_A_PTT_THRESHOLD_FACTOR", "0.6")) if forced else 1.0
         voiced = silence = 0
         frames_seen = 0
         max_rms = 0.0
@@ -274,6 +312,9 @@ class AudioInput:
                 if rms > max_rms:
                     max_rms = rms
                 threshold = self.effective_threshold()
+                if forced:
+                    threshold = max(self.floor_rms, threshold * forced_factor)
+                    heard.append(raw)
                 loud = rms >= threshold
                 if not chunks:
                     pre.append(raw)
@@ -321,6 +362,11 @@ class AudioInput:
                 elif caption:
                     stable_text, stable_since = caption, last_partial
 
+        if forced and heard and max_rms >= max(self.floor_rms, getattr(self, "ambient_rms", 0.0) * 1.5):
+            # Push-to-talk in noise: the words may never rise above the room's level. Let the
+            # recogniser decide (a prompt echo from pure noise is dropped after it).
+            utt, ended_at = self._finalize_utterance(list(heard), 0)
+            return utt, ended_at, round(max_rms, 6), frames_seen, dict(info(), forced=True)
         return None, None, round(max_rms, 6), frames_seen, {}
 
     def barge_monitor(self, commands, spoken, transcribe, echo_seconds=None):
@@ -409,7 +455,8 @@ def main():
     def recognise(samples):
         with redirect_stdout(sys.stderr):
             text = model.transcribe(audio=(samples, 16000), context=ASR_CONTEXT, language="Chinese")[0].text.strip()
-        return to_traditional(text) if text else ""
+        text = to_traditional(text) if text else ""
+        return "" if context_echo(text) else text
     emit("ready", device=device, model=os.getenv("PROJECT_A_ASR_MODEL", "Qwen/Qwen3-ASR-0.6B"))
     try:
         while True:
@@ -418,6 +465,13 @@ def main():
                 break
             try:
                 command = json.loads(line)
+                if not isinstance(command, dict):
+                    raise ValueError("not an object")
+            except ValueError as error:
+                # A damaged command line is reported and skipped; it must not stop the voice loop.
+                emit("warning", error="無法解析的音訊指令：" + str(error)[:80], line=line[:80])
+                continue
+            try:
                 if command.get("op") == "barge" and (audio_input is None or not command.get("enabled")):
                     continue  # nothing to monitor yet / monitor already off
                 if command.get("op") in ("wake", "listen") and not command.get("wav") and audio_input is None:
@@ -445,6 +499,8 @@ def main():
                                                         language="Chinese")[0].text.strip()
                             if text:
                                 text = to_traditional(text)
+                                if context_echo(text):
+                                    return None
                                 emit("partial", text=text)
                             return text
                         except Exception:  # captions are best effort; the final pass still runs
@@ -465,6 +521,7 @@ def main():
                         settings=command.get("capture"),
                         on_partial=partial if command.get("partial", True) else None,
                         on_endpoint=endpoint if command.get("early_endpoint", True) else None,
+                        forced=bool(command.get("forced")),
                     )
                     if samples is None:
                         emit(
@@ -488,6 +545,11 @@ def main():
                         text = model.transcribe(audio=audio, context=ASR_CONTEXT, language="Chinese")[0].text.strip()
                     text = to_traditional(text)
                     asr_ms = round((time.monotonic() - before) * 1000)
+                if text and context_echo(text):
+                    # The recogniser repeated its own prompt (noise, no speech): nothing was said.
+                    emit("empty", max_rms=None, reason="context_echo", dropped=text[:60],
+                         threshold=audio_input.effective_threshold() if audio_input else None)
+                    continue
                 emit(
                     "transcript" if text else "empty",
                     text=text,

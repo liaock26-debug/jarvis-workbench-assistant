@@ -342,7 +342,8 @@ dialog{max-width:min(470px,calc(100% - 28px));padding:22px;border:1px solid #bcc
 <div class="tts-grid">
   <label>語音引擎
     <select id="cTtsEngine">
-      <option value="windows">Windows 內建語音（預設・極速低延遲）</option>
+      <option value="edge">線上女聲 曉臻 HsiaoChen（自然・需網路，慢時自動改用 Windows 女聲 Yating）</option>
+      <option value="windows">Windows 內建語音（極速低延遲・離線）</option>
       <option value="kokoro">Kokoro v1.1 神經男聲（選用・較慢）</option>
     </select>
   </label>
@@ -1292,7 +1293,7 @@ function fillConsoleTts(data){
  $("cTtsNorm").checked=!!s.loudnorm;$("cTtsSplit").checked=!!s.split_clauses;
  syncConsoleEngineUi();
  const winName=data.windows_voice||"Windows 內建語音";
- $("consoleTtsModel").textContent=s.engine==="windows"?("預設引擎："+winName+(data.worker_ready?"（常駐極速就緒）":"")):(k.installed?("Kokoro 模型："+k.variant):"Kokoro 未安裝（自動備援 Windows）");
+ $("consoleTtsModel").textContent=s.engine==="edge"?(()=>{const e=data.edge||{},st=e.stats||{},pw=e.prewarm||{};return '線上語音 '+(e.voice||'')+' '+(e.rate||'')+(e.installed===false?'（edge-tts 未安裝，改用 Windows）':e.breaker_open?'（暫停，改用 Windows：'+(e.breaker_reason||'')+'）':'')+' · 線上 '+(st.edge||0)+' · 快取 '+(st.cached||0)+' · 備援 '+(st.fallback||0)+(pw.running?' · 預載 '+pw.done+'/'+pw.total:'')})():s.engine==="windows"?("預設引擎："+winName+(data.worker_ready?"（常駐極速就緒）":"")):(k.installed?("Kokoro 模型："+k.variant):"Kokoro 未安裝（自動備援 Windows）");
  $("cTtsStatus").textContent=`目前設定：${s.engine==="kokoro"?"Kokoro 男聲 #"+s.speaker_id:winName} · 語速 ${Number(s.speed).toFixed(2)}x · ${s.loudnorm?"響度 "+s.target_lufs+" LUFS":"未正規化"}${s.gain_db?(" · 增益 "+(s.gain_db>0?"+":"")+s.gain_db+" dB"):""}（Jarvis 與獨立語音節點共用）`;
 }
 $("cTtsEngine").onchange=syncConsoleEngineUi;

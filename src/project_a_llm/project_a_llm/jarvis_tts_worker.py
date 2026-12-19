@@ -7,7 +7,16 @@ import subprocess
 import sys
 import time
 
+# The JSON protocol gets its own copy of the original stdout; file descriptor 1 is pointed at
+# stderr so log lines printed by native code (onnxruntime, espeak) cannot corrupt the protocol.
 PROTOCOL_OUT = sys.stdout
+try:
+    _protocol_fd = os.dup(1)
+    os.dup2(2, 1)
+    PROTOCOL_OUT = os.fdopen(_protocol_fd, "w", buffering=1, encoding="utf-8")
+    sys.stdout = sys.stderr
+except OSError:
+    pass
 
 
 def emit(**fields):
@@ -40,6 +49,21 @@ def to_simplified_preserving_english(text: str) -> str:
         check=False,
     )
     return proc.stdout if proc.returncode == 0 and proc.stdout else text
+
+
+def apply_gain(samples, gain_db: float):
+    """Fixed per-speaker gain (calibrated by the parent against its loudness filter) with a soft
+    limit above 0.85 so peaks never clip; replaces an ffmpeg loudnorm pass per sentence."""
+    if not samples or abs(gain_db) < 0.05:
+        return samples
+    import numpy as np
+
+    x = np.asarray(samples, dtype=np.float32) * (10.0 ** (gain_db / 20.0))
+    t = 0.85
+    over = np.abs(x) > t
+    if over.any():
+        x[over] = np.sign(x[over]) * (t + (1.0 - t) * np.tanh((np.abs(x[over]) - t) / (1.0 - t)))
+    return x.tolist()
 
 
 def load_kokoro():
@@ -84,10 +108,17 @@ def load_kokoro():
         max_num_sentences=1,
     )
     tts = sherpa_onnx.OfflineTts(config)
+    tts.generate("你好。", sid=0, speed=1.0)  # the first inference is slow: pay it before "ready"
     return sherpa_onnx, tts, model_dir.name, model_file.name
 
 
 def main():
+    nice = int(os.getenv("PROJECT_A_TTS_NICE", "0") or 0)
+    if nice > 0:  # the background pre-warm worker yields the CPU to speech recognition
+        try:
+            os.nice(nice)
+        except OSError:
+            pass
     try:
         with redirect_stdout(sys.stderr):
             sherpa_onnx, tts, variant, weight_name = load_kokoro()
@@ -96,6 +127,8 @@ def main():
             model=variant,
             weights=weight_name,
             num_speakers=tts.num_speakers,
+            threads=max(1, min(16, int(os.getenv("PROJECT_A_TTS_THREADS", "4")))),
+            nice=nice,
         )
     except Exception as error:
         emit(phase="error", error=str(error))
@@ -123,20 +156,25 @@ def main():
             if not 0.5 <= speed <= 2.5:
                 raise ValueError("speed 須介於 0.5 與 2.5")
 
+            prep_started = time.monotonic()
             zh_en_text = to_simplified_preserving_english(text)
+            prep_ms = round((time.monotonic() - prep_started) * 1000)
             started = time.monotonic()
             with redirect_stdout(sys.stderr):
                 audio = tts.generate(zh_en_text, sid=speaker_id, speed=speed)
+            synth_ms = round((time.monotonic() - started) * 1000)
             samples = list(audio.samples) if audio.samples is not None else []
             if not samples:
                 samples = [0.0] * int(audio.sample_rate * 0.1)
+            samples = apply_gain(samples, float(req.get("gain_db") or 0.0))
             sherpa_onnx.write_wave(out_path, samples, audio.sample_rate)
             emit(
                 id=req_id,
                 ok=True,
                 sample_rate=audio.sample_rate,
                 duration=round(len(samples) / max(1, audio.sample_rate), 3),
-                synth_ms=round((time.monotonic() - started) * 1000),
+                prep_ms=prep_ms,
+                synth_ms=synth_ms,
             )
         except Exception as error:
             emit(id=req_id, ok=False, error=str(error))

@@ -182,7 +182,11 @@
     },
     {
       "say": "桌面上現在有什麼",
-      "speaker": "U_A"
+      "speaker": "U_A",
+      "expect": {
+        "reply": "沒有東西",
+        "reply_not": "立可帶|筆"
+      }
     }
   ]
 }

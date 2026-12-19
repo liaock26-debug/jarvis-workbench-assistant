@@ -19,7 +19,7 @@ from project_a_llm.chat_identity import DEFAULT_ASSISTANT_NAME, assistant_introd
 from project_a_llm.chat_core import END_VOICE_REPLY
 from project_a_llm.inventory import traditional
 from project_a_llm.jarvis_tts import (
-    TtsSynthesizer, clean_spoken_text, load_tts_settings, split_speech_segments,
+    TtsSynthesizer, clean_spoken_text, load_tts_settings, speech_segments, split_speech_segments,
 )
 
 ASR_PYTHON = "/home/ktliu/MakeNTU/emotion_robot_controller/voice_stt_remote/windows_desktop_server_bundle/.venv/bin/python"
@@ -83,6 +83,10 @@ def unspoken_part(answer, spoken, wake_name=""):
     return "".join(left).strip()
 
 
+
+class VoiceCommandError(RuntimeError):
+    """One command of a still-running speech worker failed; the voice loop can carry on."""
+
 class VoiceLoop:
     def __init__(self, node):
         self.node = node
@@ -109,6 +113,8 @@ class VoiceLoop:
         self.preload_state = dict(state="off", error="")
         if os.getenv("PROJECT_A_VOICE_PRELOAD", "1") != "0" and getattr(node, "preload_voice", False):
             self.later(float(os.getenv("PROJECT_A_VOICE_PRELOAD_DELAY", "3")), self.preload)
+            # Voice engine warm-up; with the online voice this also pre-makes every fixed sentence.
+            self.later(5.0, self.tts.warm_up)
 
     def announce(self, text):
         """Queue a robot-initiated sentence; the voice loop speaks it between listening cycles."""
@@ -217,6 +223,7 @@ class VoiceLoop:
             if sid != self.sid or not self.status["active"]:
                 raise ValueError("請先啟用語音對話")
             phase = self.status["phase"]
+            self.manual_wake_at = time.monotonic()  # the next listen is a push-to-talk one
             if phase in ("waiting_wake", "idle_timeout", "task_finished", "wake_ready"):
                 self.wake_event.set()
                 self.node.voice_event(self.sid, "wake", keyword=self.wake_name, manual=True)
@@ -257,41 +264,57 @@ class VoiceLoop:
             try:
                 event = json.loads(line)
             except ValueError:
+                event = None
+            if not isinstance(event, dict) or not isinstance(event.get("phase"), str):
+                # Stray output (a library log line, a bare number) is noted and skipped.
+                if line.strip() and proc is self.worker:
+                    self.node.voice_event(self.sid, "worker_noise", text=line.strip()[:80])
                 continue
-            phase = event.get("phase")
-            if phase == "ready":
-                holder["ready"] = True
-                if self.preloaded is holder:
-                    self.preload_state = dict(state="ready", error="")
-            if proc is not self.worker:  # a preloaded worker: keep its start-up events for later
-                events.put(event)
-                continue
-            if phase == "telemetry":
-                self.telemetry(event)
-            elif phase == "wake_ready":
-                # Internal stream initialization event; never queue it to overwrite awakened/listening phase!
-                with self.lock:
-                    self.status["mic_stream_ready"] = True
-            elif phase == "wake":
-                self.on_wake()
-            elif phase == "partial":
-                with self.lock:
-                    self.status["partial"] = event.get("text", "")
-            elif phase == "barge_heard":
-                with self.lock:
-                    self.status["barge_heard"] = event.get("text", "")
-            elif phase == "barge_word":
-                self.on_barge_word(event.get("command", ""), event.get("word", ""), event.get("text", ""))
-            elif phase == "error":
-                self.failure = event.get("error", "ASR error")
-                events.put(event)
-            else:
-                events.put(event)
+            try:
+                self.handle_worker_event(holder, event)
+            except Exception as error:  # one odd event must not stop reading the worker
+                self.node.voice_event(self.sid, "worker_event_error", error=str(error)[:200])
         if proc is self.worker and not self.failure:
             self.failure = "語音辨識程序已結束，請檢查終端日誌"
         if self.preloaded is holder:
             self.preloaded = None
             self.preload_state = dict(state="failed", error="語音模型預載程序已結束")
+
+    def handle_worker_event(self, holder, event):
+        proc, events = holder["proc"], holder["events"]
+        phase = event.get("phase")
+        if phase == "ready":
+            holder["ready"] = True
+            if self.preloaded is holder:
+                self.preload_state = dict(state="ready", error="")
+        if proc is not self.worker:  # a preloaded worker: keep its start-up events for later
+            events.put(event)
+            return
+        if phase == "telemetry":
+            self.telemetry(event)
+        elif phase == "wake_ready":
+            # Internal stream initialization event; never queue it to overwrite awakened/listening phase!
+            with self.lock:
+                self.status["mic_stream_ready"] = True
+        elif phase == "wake":
+            self.on_wake()
+        elif phase == "partial":
+            with self.lock:
+                self.status["partial"] = event.get("text", "")
+        elif phase == "barge_heard":
+            with self.lock:
+                self.status["barge_heard"] = event.get("text", "")
+        elif phase == "barge_word":
+            self.on_barge_word(event.get("command", ""), event.get("word", ""), event.get("text", ""))
+        elif phase == "warning":
+            self.node.voice_event(self.sid, "worker_warning", error=event.get("error", ""))
+        elif phase == "error" and proc.poll() is not None:
+            self.failure = event.get("error", "ASR error")
+            events.put(event)
+        else:
+            # A failed command of a worker that is still running is recoverable: the loop
+            # reports it and goes back to waiting for the wake word (see run()).
+            events.put(event)
 
     def default_spec(self):
         python = os.getenv("PROJECT_A_ASR_PYTHON", ASR_PYTHON)
@@ -398,7 +421,14 @@ class VoiceLoop:
     def synthesize_segment(self, text, wav_path, interruptible=False):
         if self.stop_event.is_set() or (interruptible and self.wake_event.is_set()):
             return False
-        self.tts.synthesize_to_file(text, wav_path)
+        info = self.tts.synthesize_to_file(text, wav_path) or {}
+        if info.get("fallback"):
+            # The online voice was too slow or unreachable: this sentence used the Windows voice.
+            with self.lock:
+                self.status["tts_fallbacks"] = self.status.get("tts_fallbacks", 0) + 1
+            if self.sid:
+                self.node.voice_event(self.sid, "tts_fallback", text=text[:40], reason=info.get("reason", ""),
+                                      ms=info.get("ms"))
         return not (self.stop_event.is_set() or (interruptible and self.wake_event.is_set()))
 
     def play_segment(self, playback, path, interruptible):
@@ -426,7 +456,7 @@ class VoiceLoop:
         if not spoken:
             return True
         settings = load_tts_settings()
-        segments = split_speech_segments(spoken, enabled=settings.get("split_clauses", True)) or [spoken]
+        segments = speech_segments(spoken, settings) or [spoken]
         playback = ["paplay"]
         if os.getenv("PROJECT_A_TTS_SINK"):
             playback += ["--device", os.environ["PROJECT_A_TTS_SINK"]]
@@ -619,7 +649,7 @@ class VoiceLoop:
                         stale = events.get_nowait()
                     except queue.Empty:
                         break
-                    if stale.get("phase") == "error":
+                    if stale.get("phase") == "error" and self.worker and self.worker.poll() is not None:
                         events.put(stale)
                         break
             def receive(timeout=60):
@@ -634,6 +664,8 @@ class VoiceLoop:
                     except queue.Empty:
                         continue
                     phase = event.pop("phase")
+                    if phase == "error":
+                        raise VoiceCommandError(event.get("error", "語音辨識失敗"))
                     self.update(phase, **event)
                     if phase in ("ready", "transcript", "empty"):
                         return phase, event
@@ -646,102 +678,124 @@ class VoiceLoop:
                 self.speak("連續對話已開啟，請直接說話。", "notice")
             else:
                 self.speak("語音喚醒已開啟。", "notice")
+            recoveries = []
             while not self.stop_event.is_set():
-                drain_stale()
-                if not self.always_listen:
-                    if not self.wait_for_wake():
-                        break
-                else:
-                    self.update("awakened")
-                last_input = time.monotonic()
-                use_wake_buffer = not self.always_listen
-                while not self.stop_event.is_set():
-                    remaining = self.idle_seconds-(time.monotonic()-last_input)
-                    if not self.always_listen and remaining <= 0:
-                        self.update("idle_timeout")
-                        break
-                    if not self.always_listen and not use_wake_buffer and self.room_is_noisy():
-                        # Chatter nearby would be taken as a command: ask for the wake word again.
-                        self.update("noisy_wake_only")
-                        break
-                    listen_timeout = 12 if self.always_listen else min(12, max(2.0, remaining))
-                    # Right after the wake word the person is about to talk: queued notices wait
-                    # until this command has been answered, so nothing said now is lost.
-                    if self.pending_announcements and not use_wake_buffer:
-                        listen_timeout = min(listen_timeout, 4)
-                    if not use_wake_buffer and self.speak_announcements():
-                        last_input = time.monotonic()
+                try:
                     drain_stale()
-                    capture = load_settings()
-                    self.command(op="listen", timeout=listen_timeout, use_wake_buffer=use_wake_buffer,
-                                 capture=capture)
-                    use_wake_buffer = False
-                    phase, event = receive(timeout=listen_timeout + capture["max_seconds"] + 45)
-                    if phase in ("empty", "stopped"):
-                        continue
-                    text = fix_transcript(normalize_utterance(event.get("text", ""), self.wake_name))
-                    if not text:
-                        continue
-                    last_input = time.monotonic()
-                    timing = {key: event.get(key) for key in ("endpoint_ms", "asr_ms", "speech_ms", "early_endpoint")}
-                    with self.lock:
-                        self.status["last_timing"] = timing
-                    if STOP_ONLY.match(text):
-                        # Safety first: a bare 「停」 stops the arm without waiting for the model.
-                        stopped = self.stop_arm_now()
-                        self.update("barge_stop", text=text, word=text)
-                        self.speak(PAUSED_REPLY if stopped
-                                   else "好，我停下來了。", "notice")
-                        continue
-                    if task_finished(text):
-                        self.finish_conversation(text, "phrase")
-                        break
-                    tid = self.submit_when_free(text, think, event.get("speech_ended_at"))
-                    if tid is None:
-                        continue
-                    with self.lock:
-                        timings = self.status.setdefault("timings", {})
-                        timings[tid] = timing
-                        for old in list(timings)[:-30]:
-                            del timings[old]
-                    self.update("processing", text=text)
-                    turn = self.wait_for_answer(tid, stream_tts=True)
-                    if turn is None:
-                        break
-                    if turn.get("end_voice_conversation"):
-                        self.finish_conversation(text, "model")
-                        break
-                    self.speak_barge_notices()
-                    if turn.get("_interrupted_early") and not turn.get("_barged"):
-                        completed = False
+                    if not self.always_listen:
+                        if not self.wait_for_wake():
+                            break
                     else:
-                        full_answer = "這次處理失敗，請看畫面的錯誤訊息。" if turn["error"] else turn.get("final", turn["content"])
-                        already = turn.get("_spoken_prefix", "")
-                        # Strip optional UI simulation prefix before matching streamed prefix
-                        comparable = re.sub(r"^模擬執行結果（未搬動實體手臂）：\s*", "", full_answer)
-                        remainder = unspoken_part(comparable, already, self.wake_name) if already else full_answer
-                        completed = True if (already and not remainder) else self.speak(remainder or full_answer, "speaking_final", interruptible=True)
+                        self.update("awakened")
+                    last_input = time.monotonic()
+                    use_wake_buffer = not self.always_listen
+                    while not self.stop_event.is_set():
+                        remaining = self.idle_seconds-(time.monotonic()-last_input)
+                        if not self.always_listen and remaining <= 0:
+                            self.update("idle_timeout")
+                            break
+                        if not self.always_listen and not use_wake_buffer and self.room_is_noisy():
+                            # Chatter nearby would be taken as a command: ask for the wake word again.
+                            self.update("noisy_wake_only")
+                            break
+                        listen_timeout = 12 if self.always_listen else min(12, max(2.0, remaining))
+                        # Right after the wake word the person is about to talk: queued notices wait
+                        # until this command has been answered, so nothing said now is lost.
+                        if self.pending_announcements and not use_wake_buffer:
+                            listen_timeout = min(listen_timeout, 4)
+                        if not use_wake_buffer and self.speak_announcements():
+                            last_input = time.monotonic()
+                        drain_stale()
+                        capture = load_settings()
+                        # Push-to-talk: the person said they are talking, so noise must not discard it.
+                        forced = time.monotonic() - getattr(self, "manual_wake_at", -99.0) < 15
+                        self.manual_wake_at = -99.0
+                        self.command(op="listen", timeout=listen_timeout, use_wake_buffer=use_wake_buffer,
+                                     capture=capture, forced=forced)
+                        use_wake_buffer = False
+                        phase, event = receive(timeout=listen_timeout + capture["max_seconds"] + 45)
+                        if phase in ("empty", "stopped"):
+                            continue
+                        text = fix_transcript(normalize_utterance(event.get("text", ""), self.wake_name))
+                        if not text:
+                            continue
+                        last_input = time.monotonic()
+                        timing = {key: event.get(key) for key in ("endpoint_ms", "asr_ms", "speech_ms", "early_endpoint")}
+                        with self.lock:
+                            self.status["last_timing"] = timing
+                        if STOP_ONLY.match(text):
+                            # Safety first: a bare 「停」 stops the arm without waiting for the model.
+                            stopped = self.stop_arm_now()
+                            self.update("barge_stop", text=text, word=text)
+                            self.speak(PAUSED_REPLY if stopped
+                                       else "好，我停下來了。", "notice")
+                            continue
+                        if task_finished(text):
+                            self.finish_conversation(text, "phrase")
+                            break
+                        tid = self.submit_when_free(text, think, event.get("speech_ended_at"))
+                        if tid is None:
+                            continue
+                        with self.lock:
+                            timings = self.status.setdefault("timings", {})
+                            timings[tid] = timing
+                            for old in list(timings)[:-30]:
+                                del timings[old]
+                        self.update("processing", text=text)
+                        turn = self.wait_for_answer(tid, stream_tts=True)
+                        if turn is None:
+                            break
+                        if turn.get("end_voice_conversation"):
+                            self.finish_conversation(text, "model")
+                            break
+                        self.speak_barge_notices()
+                        if turn.get("_interrupted_early") and not turn.get("_barged"):
+                            completed = False
+                        else:
+                            full_answer = "這次處理失敗，請看畫面的錯誤訊息。" if turn["error"] else turn.get("final", turn["content"])
+                            already = turn.get("_spoken_prefix", "")
+                            # Strip optional UI simulation prefix before matching streamed prefix
+                            comparable = re.sub(r"^模擬執行結果（未搬動實體手臂）：\s*", "", full_answer)
+                            remainder = unspoken_part(comparable, already, self.wake_name) if already else full_answer
+                            completed = True if (already and not remainder) else self.speak(remainder or full_answer, "speaking_final", interruptible=True)
+                        if self.stop_event.is_set():
+                            break
+                        if self.barge_word:
+                            word, self.barge_word = self.barge_word, ""
+                            self.update("barge_stop", word=word)
+                            arm = getattr(self.node, "arm_v1", None)
+                            paused = bool(arm and arm.snapshot().get("state") == "PAUSED")
+                            if not self.speak(PAUSED_REPLY if paused
+                                              else "好，我停下來了。", "notice"):
+                                break
+                            use_wake_buffer = False
+                        elif not completed:
+                            self.update("interrupted")
+                            if not self.speak("怎麼了？", "interruption_reply"):
+                                break
+                            # Start fresh after the prompt so ASR does not hear its playback.
+                            use_wake_buffer = False
+                        else:
+                            self.stop_event.wait(0.12)
+                        # User idle time excludes model inference and playback.
+                        last_input = time.monotonic()
+                except Exception as error:
                     if self.stop_event.is_set():
                         break
-                    if self.barge_word:
-                        word, self.barge_word = self.barge_word, ""
-                        self.update("barge_stop", word=word)
-                        arm = getattr(self.node, "arm_v1", None)
-                        paused = bool(arm and arm.snapshot().get("state") == "PAUSED")
-                        if not self.speak(PAUSED_REPLY if paused
-                                          else "好，我停下來了。", "notice"):
-                            break
-                        use_wake_buffer = False
-                    elif not completed:
-                        self.update("interrupted")
-                        if not self.speak("怎麼了？", "interruption_reply"):
-                            break
-                        # Start fresh after the prompt so ASR does not hear its playback.
-                        use_wake_buffer = False
-                    else:
-                        self.stop_event.wait(0.12)
-                    # User idle time excludes model inference and playback.
-                    last_input = time.monotonic()
+                    worker_alive = bool(self.worker and self.worker.poll() is None)
+                    recoveries = [t for t in recoveries if time.monotonic() - t < 120] + [time.monotonic()]
+                    if self.failure or not worker_alive or len(recoveries) > 5:
+                        raise  # the worker is gone or something keeps failing: stop and show the error
+                    # One failed sentence/command: report it and wait for the wake word again.
+                    self.barge_word = ""
+                    with self.lock:
+                        self.status["last_error"] = str(error)[:200]
+                    self.node.voice_event(self.sid, "recovered", error=str(error)[:200])
+                    try:
+                        self.command(op="barge", enabled=False)
+                    except Exception:
+                        pass
+                    self.stop_event.wait(0.3)
         except Exception as error:
             if not self.stop_event.is_set():
                 self.update("error", error=str(error))

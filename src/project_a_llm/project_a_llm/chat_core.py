@@ -285,6 +285,38 @@ def offline_answer(phrase, actor, tool):
                     for o in chosen[:6]) + "。"
 
 
+DESK_QUESTION = re.compile(
+    r"(?:請問)?(?:現在|目前)?(?:工作[台檯])?(?:桌面|桌上|工作區)(?:上)?(?:現在|目前)?(?:還)?有"
+    r"(?:什麼|甚麼|哪些|些什麼)(?:東西|物品)?(?:呢|啊|嗎)?")
+
+
+def desk_answer(phrase, actor, tool):
+    """「桌面上現在有什麼」 answered from the database alone, never from conversation memory.
+
+    After several moves a model sometimes repeats what the desk held earlier in the conversation.
+    Returns None for anything but the plain question, or when the lookup fails, so the model
+    still handles those turns.
+    """
+    if not DESK_QUESTION.fullmatch(re.sub(r"[\s，,。.！!？?]", "", phrase)):
+        return None
+    try:
+        lookup = dict(action="objects", item="", location="", person="")
+        objects = tool(lookup, actor).get("objects") or []
+        users = tool(dict(lookup, action="users"), actor).get("users") or []
+    except Exception:
+        return None
+    names = {u.get("user_id"): u.get("name") for u in users if isinstance(u, dict)}
+    on_desk = [o for o in objects if o.get("location") == "Workbrench" and o.get("name")]
+    if not on_desk:
+        return "桌面上現在沒有東西。"
+    on_desk.sort(key=lambda o: (o.get("owner") != actor, str(o.get("owner")), o["name"]))
+    parts = [("你的" if actor and o.get("owner") == actor else f"{names.get(o.get('owner')) or '別人'}的") + o["name"]
+             for o in on_desk[:6]]
+    listed = parts[0] if len(parts) == 1 else "、".join(parts[:-1]) + "和" + parts[-1]
+    more = f"等 {len(on_desk)} 樣東西" if len(on_desk) > 6 else ""
+    return f"桌面上現在有{listed}{more}。"
+
+
 # A reply that says something was done, sent or is about to be done. Checked only when the turn
 # called no action tool, so an unbacked claim never reaches the user unchallenged.
 CLAIMS_ACTION = re.compile(
@@ -447,6 +479,12 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
     if forced_call is None and desk_scan_command(phrase):
         # 「看一下桌上有什麼」: a clear request to look; never a plain "桌上有什麼" database question.
         forced_call = dict(name="desk_scan", arguments={})
+    if forced_call is None:
+        answer = desk_answer(phrase, actor, tool)
+        if answer:  # the plain desk question: the database is the only source, no model call
+            emit("reply_templated", step=0, source="database")
+            emit("delta", field="content", text=answer)
+            return messages[start:] + [dict(role="assistant", content=answer)]
     explicit_cmd = None if forced_call else _resolve_pending_delivery_followup(history, phrase)
     followup_resolved = explicit_cmd is not None
     explicit_robot_ctrl = None

@@ -79,7 +79,8 @@ def test_loudnorm_boosts_quiet_wav(tmp_path):
 
 def test_windows_default_synthesis(tmp_path, monkeypatch):
     monkeypatch.setenv("PROJECT_A_TTS_CONFIG", str(tmp_path / "tts.json"))
-    assert DEFAULT_TTS_SETTINGS["engine"] == "windows"
+    monkeypatch.setenv("PROJECT_A_TTS_ENGINE", "windows")  # the online voice is the default; test Windows itself
+    assert DEFAULT_TTS_SETTINGS["engine"] == "edge"
     synth = TtsSynthesizer()
     try:
         out = tmp_path / "win_out.wav"

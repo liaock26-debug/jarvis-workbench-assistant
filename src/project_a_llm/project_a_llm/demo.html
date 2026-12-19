@@ -724,6 +724,7 @@ function fmt(e,who){
   case 'object_registered':return ['🆕',p+'新登記：'+(e.name||e.display||e.object_id||'物品')+' → '+uname(e.owner)+(e.home_location?'（預設 '+loc(e.home_location)+'）':''),'good'];
   case 'tool_refused':return ['🚫',p+'無法執行：'+e.error,''];
   case 'unbacked_claim':return ['🛡',p+'模型說了還沒做的事，已'+(e.retried?'在回覆中註明沒有執行':'要求它改正（呼叫工具或照實回答）'),'warn'];
+  case 'voice_tts_fallback':return ['🔈','線上語音太慢，這句改用 Windows 語音'+(e.reason?'（'+e.reason+'）':''),'warn'];
   case 'voice_barge_stop':return ['✋','聽到「'+(e.word||'停')+'」→ 立刻暫停手臂','warn'];
   case 'voice_barge_resume':return ['▶','聽到「'+(e.word||'繼續')+'」→ 手臂繼續',''];
   case 'voice_barge_abort':return ['↩','聽到「'+(e.word||'放棄')+'」→ 放棄並把東西放回去',''];

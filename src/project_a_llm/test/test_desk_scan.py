@@ -1,5 +1,6 @@
 """Desk scan: registering items seen by the arm camera, the phrasing boundary, replies and the flow."""
 import json
+import re
 import sqlite3
 import time
 from types import SimpleNamespace
@@ -242,7 +243,7 @@ def test_reply_stays_short_with_many_items_and_mismatches():
 
 
 def test_unavailable_reply_registers_nothing():
-    assert scan.unavailable_reply("相機沒有傳來照片") == "我現在看不到桌面，相機沒有傳來照片。這次沒有登記任何東西。"
+    assert scan.unavailable_reply("相機沒有傳來照片") == "我現在看不到桌面，相機沒有傳照片過來。這次沒有登記任何東西。"
 
 
 def test_template_reply_uses_the_scan_say_text():
@@ -320,11 +321,11 @@ def test_flow_unknown_speaker_and_unavailable_camera_register_nothing():
     receipt, events = scan_with(db, FakeVision(SCENE), actor="")
     assert receipt["execution"] == "identity_required" and "不能把桌上的東西登記給你" in receipt["say"]
     receipt, events = scan_with(db, FakeVision(SCENE), photo=False)
-    assert receipt["say"].startswith("好的，我看一下桌面。我現在看不到桌面，手臂串聯沒有開啟")
+    assert receipt["say"].startswith("好的，我看一下桌面。我現在看不到桌面，手臂沒有連線，也沒有最近的照片")
     receipt, _ = scan_with(db, FakeVision(error=scan.VisionUnavailable("Gemini 金鑰全部用完")))
-    assert "我現在看不到桌面，Gemini 金鑰全部用完" in receipt["say"]
+    assert "我現在看不到桌面，辨識服務的額度或金鑰有問題" in receipt["say"]
     receipt, _ = scan_with(db, FakeVision(error=RuntimeError("HTTP 503 upstream")))
-    assert "影像辨識服務暫時無法使用" in receipt["say"]
+    assert "辨識服務連不上" in receipt["say"]
     assert set(objects(db)) == {"P01", "E01", "CT01", "LEAD01"}
 
 
@@ -566,3 +567,50 @@ def test_scan_note_with_empty_desk_and_unregistered_items():
     receipt, _ = scan_with(db, FakeVision([det("杯子", center=(400, 400), size=(80, 80), confidence=0.3)]))
     assert "資料庫裡沒有任何物品登記在桌面。" in receipt["note"]
     assert "相機另外看到但沒有登記進資料庫的：" in receipt["note"] and receipt["database_on_desk"] == []
+
+
+RAW_FAILURES = [
+    "手臂拍了照，但照片沒有傳過來（PROJECT_A_SIM_CAMERA_IMAGE is not set）",
+    "手臂拍了照，但照片沒有傳過來（cannot read simulated camera image: No such file or directory）",
+    "手臂拍了照，但照片沒有傳過來（chat node did not accept the image: HTTP Error 413）",
+    "手臂串聯沒有開啟，也沒有最近傳來的照片",
+    "手臂沒有完成拍照：CAMERA_TIMEOUT，也沒有最近傳來的照片",
+    "尚未設定 GEMINI_API_KEY，無法辨識影像",
+    "影像辨識失敗：gemini-3.1-flash: HTTPError: HTTP Error 429: Too Many Requests",
+    "影像辨識失敗：gemini-3.1-flash: TimeoutError: timed out | time budget spent",
+    "影像辨識失敗：no model configured",
+    "無法辨識的影像（不是 PNG/JPEG/BMP/GIF/WebP，或檔案損毀）",
+    "PROJECT_A_VISION_FAKE 無法讀取：[Errno 2] No such file or directory: '/home/x/detections.json'",
+    "讀不到假辨識檔：Expecting value: line 1 column 1 (char 0)",
+    "辨識結果格式不正確",
+    "資料庫沒有回應",
+    "照片太舊（age 45.2 s > 30 s）",
+    "ValueError: unexpected key 'foo' in /tmp/whatever.py",
+    "KeyError",
+    "",
+]
+
+
+def test_spoken_failure_text_has_no_ascii_identifiers():
+    for raw in RAW_FAILURES:
+        text = scan.unavailable_reply(raw)
+        assert not re.search(r"[A-Za-z_/\\]", text), (raw, text)
+        assert text.startswith("我現在看不到桌面，") and text.endswith("這次沒有登記任何東西。")
+    assert scan.spoken_failure(RAW_FAILURES[0]) == "相機沒有傳照片過來"
+    assert scan.spoken_failure(RAW_FAILURES[6]) == "辨識服務的額度或金鑰有問題"
+    assert scan.spoken_failure(RAW_FAILURES[14]) == "照片太舊"
+
+
+def test_failure_paths_keep_raw_reason_only_in_event_fields():
+    db = fresh_db()
+    for error in (scan.VisionUnavailable("PROJECT_A_VISION_FAKE 無法讀取：[Errno 2] /tmp/x.json"),
+                  RuntimeError("HTTPConnectionPool(host='x'): Max retries exceeded"), ValueError()):
+        receipt, events = scan_with(db, FakeVision(error=error))
+        assert not re.search(r"[A-Za-z_/]", receipt["say"]), receipt["say"]
+        result = next(e for e in events if e["kind"] == "vision_result")
+        assert result["ok"] is False and result["reason"] == receipt["reason"] == (str(error) or "ValueError")
+    receipt, events = scan_with(db, FakeVision(SCENE), photo=False)
+    assert not re.search(r"[A-Za-z_/]", receipt["say"])
+    # a grasp reason with English or units never reaches speech
+    assert not re.search(r"[A-Za-z_]", scan.plain_reason("width 90 mm exceeds gripper"))
+    assert not re.search(r"[A-Za-z_]", scan.plain_reason("物體太寬 width_mm=90"))

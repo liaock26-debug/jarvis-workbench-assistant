@@ -303,7 +303,7 @@ def test_outage_still_answers_location_questions_from_the_database():
     tool = Recorder(dict(objects=objects))
     answer = lambda text, actor="U_A": run_turn(Down(), [], text, actor, False, tool, quiet)[-1]["content"]
     assert answer("我的筆在哪裡") == "我暫時連不上雲端語言模型。筆在 A1。"
-    assert answer("桌上現在有什麼") == "我暫時連不上雲端語言模型。立可帶在桌面。"
+    assert answer("桌上現在有什麼") == "桌面上現在有別人的立可帶。"  # database answer, no model needed
     assert answer("我有哪些東西", "U_B") == "我暫時連不上雲端語言模型。立可帶在桌面。"
     assert answer("今天天氣如何？").endswith("請直接說明確的指令。")  # nothing to look up: unchanged
     assert answer("謝謝你").endswith("請直接說明確的指令。")
@@ -351,3 +351,23 @@ def test_replies_hide_internal_names_and_formatting():
     assert polish("模擬執行結果（未搬動實體手臂）：筆已經拿到桌面了。") == "模擬執行結果（未搬動實體手臂）：筆已經拿到桌面了。"
     model = ChainLike({"role": "assistant", "content": "你的筆（P01）在 **A1**。"})
     assert run_turn(model, [], "我的筆在哪裡", "U_A", False, Recorder(), quiet)[-1]["content"] == "你的筆在 A1。"
+
+
+def test_plain_desk_question_is_answered_from_the_database_without_the_model():
+    desk = []
+    users = [dict(user_id="U_A", name="員工A"), dict(user_id="U_B", name="員工B")]
+
+    def tool(args, actor):
+        return dict(users=users) if args["action"] == "users" else dict(objects=[
+            dict(object_id="P01", name="筆", owner="U_A", location="A3"), *desk])
+    stale = [{"role": "user", "content": "把立可帶拿到桌面"}, {"role": "assistant", "content": "立可帶已經拿到桌面了。"}]
+    model = QuickChain("桌面上現在有立可帶。")  # what a model repeating old conversation would say
+    ask = lambda text, actor="U_A": run_turn(model, list(stale), text, actor, False, tool, quiet)[-1]["content"]  # noqa: E731
+    assert ask("桌面上現在有什麼") == "桌面上現在沒有東西。" and model.seen == []
+    desk[:] = [dict(object_id="CT01", name="立可帶", owner="U_B", location="Workbrench"),
+               dict(object_id="E01", name="橡皮擦", owner="U_A", location="Workbrench")]
+    assert ask("桌上有什麼？") == "桌面上現在有你的橡皮擦和員工B的立可帶。"
+    assert ask("桌上有什麼", "U_B") == "桌面上現在有你的立可帶和員工A的橡皮擦。"
+    assert model.seen == []
+    # Anything beyond the plain question still goes to the model.
+    assert ask("桌上有我的筆嗎") == "桌面上現在有立可帶。" and len(model.seen) == 1

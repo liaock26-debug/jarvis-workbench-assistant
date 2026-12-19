@@ -158,7 +158,10 @@ def plain_reason(reason):
     text = str(reason or "").strip()
     if re.search(r"[\u3400-\u9fff]", text):
         # 「物體太寬（90 mm > 夾爪最大開口 80 mm）」→「太寬」: numbers are for the log, not for speech.
-        return re.sub(r"[（(][^）)]*[）)]", "", text).removeprefix("物體").rstrip("。") or "大小或位置不適合夾取"
+        plain = re.sub(r"[（(][^）)]*[）)]", "", text).removeprefix("物體").rstrip("。")
+        if plain and not re.search(r"[A-Za-z_]", plain):
+            return plain
+        text = re.sub(r"[\u3400-\u9fff]", " ", text)
     low = text.lower()
     for keys, words in ((("wide", "width", "large", "big", "too long"), "太大，夾爪張不開"),
                         (("small", "thin", "tiny"), "太小或太薄，夾不穩"),
@@ -279,14 +282,48 @@ def compose_reply(decisions, results, actor, owner_names, *, calibrated=True):
     return spoken(clauses)
 
 
+# Raw failure reason (env-var names, English errors, paths, exception text) → a short phrase that can
+# be said aloud. The raw text stays in the event fields (vision_result.reason) for the dashboard.
+SPOKEN_FAILURES = (
+    (("沒有傳過來", "not set", "simulated camera image", "did not accept the image", "沒有傳來照片",
+      "delivered"), "相機沒有傳照片過來"),
+    (("太舊", "too old", "stale"), "照片太舊"),
+    (("串聯沒有開啟",), "手臂沒有連線，也沒有最近的照片"),
+    (("沒有完成拍照", "camera_timeout"), "手臂沒有拍成照片"),
+    (("無法辨識的影像", "不是 png", "損毀", "corrupt"), "照片壞掉了，看不清楚"),
+    (("gemini_api_key", "金鑰", "api key", "quota", "exhaust", "429", "額度"), "辨識服務的額度或金鑰有問題"),
+    (("vision_fake", "假辨識"), "測試用的辨識資料讀不到"),
+    (("time budget", "timeout", "timed out", "逾時", "deadline"), "辨識服務沒有及時回應"),
+    (("connect", "network", "unreachable", "urlerror", "http", "ssl", "dns", "503", "502",
+      "影像辨識失敗", "no model"), "辨識服務連不上"),
+    (("格式", "json", "malformed", "parse", "decode"), "辨識結果看不懂"),
+    (("沒有安裝", "not installed", "no module"), "辨識功能還沒有裝好"),
+    (("資料庫", "database", "inventory", "service"), "資料庫沒有回應"),
+    (("校正", "calibrat"), "相機還沒校正"),
+)
+ASCII_WORD = re.compile(r"[A-Za-z_]")
+
+
+def spoken_failure(reason, fallback="相機或辨識服務出了問題"):
+    """A short plain 繁體中文 phrase for any failure reason; never env names, paths or English text."""
+    text = str(reason or "").strip()
+    low = text.lower()
+    for keys, phrase in SPOKEN_FAILURES:
+        if any(key in low for key in keys):
+            return phrase
+    plain = re.sub(r"[（(][^）)]*[）)]", "", text).strip().rstrip("。，")
+    if plain and re.search(r"[\u3400-\u9fff]", plain) and not ASCII_WORD.search(plain) and len(plain) <= 30:
+        return plain
+    return fallback
+
+
 def unavailable_reply(reason):
-    reason = str(reason or "").strip().rstrip("。") or "相機或辨識服務沒有回應"
-    return f"我現在看不到桌面，{reason}。這次沒有登記任何東西。"
+    return f"我現在看不到桌面，{spoken_failure(reason)}。這次沒有登記任何東西。"
 
 
 def spoken_reason(error, fallback="影像辨識服務暫時無法使用"):
-    text = str(error or "").strip()
-    return text[:80] if re.search(r"[\u3400-\u9fff]", text) else fallback
+    """Kept for callers that want a spoken phrase from an exception (see spoken_failure)."""
+    return spoken_failure(error, fallback)
 
 
 NOT_IDENTIFIED = "我還不確定你是誰，所以不能把桌上的東西登記給你。請已註冊的使用者再說一次。"
@@ -347,6 +384,7 @@ def run_scan(actor, emit, *, take_photo, lookup_known, lookup_registered, regist
     emit("vision_start", user_id=actor)
 
     def unavailable(reason):
+        reason = str(reason or "")[:300]  # raw, for the dashboard; the spoken text is mapped
         emit("vision_result", ok=False, reason=reason, count=0, registered=0)
         return dict(execution="vision_unavailable", say=spoken + unavailable_reply(reason), spoken=spoken,
                     reason=reason, registered=[], physical_completion=False)
@@ -362,7 +400,7 @@ def run_scan(actor, emit, *, take_photo, lookup_known, lookup_registered, regist
         result = vision.detect(image["image"], image.get("mime") or "image/jpeg", known=[
             {key: row.get(key) for key in ("object_id", "name", "owner", "location")} for row in known])
     except Exception as error:  # VisionUnavailable, a malformed answer, a network failure
-        return unavailable(spoken_reason(error))
+        return unavailable(str(error) or type(error).__name__)
     detections = result.get("objects") if isinstance(result, dict) else None
     if not isinstance(detections, list):
         return unavailable("辨識結果格式不正確")
@@ -395,7 +433,8 @@ def run_scan(actor, emit, *, take_photo, lookup_known, lookup_registered, regist
         try:
             outcome = register(decision["name"], json.dumps(payload, ensure_ascii=False))
         except Exception as error:
-            results[index] = {"registered": False, "error": spoken_reason(error, "資料庫拒絕登記")}
+            results[index] = {"registered": False, "error": spoken_failure(error, "資料庫拒絕登記"),
+                              "detail": str(error)[:300]}
             continue
         results[index] = outcome
         emit("object_registered", object_id=outcome.get("object_id"), name=outcome.get("name"), owner=actor,

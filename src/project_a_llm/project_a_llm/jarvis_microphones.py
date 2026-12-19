@@ -48,7 +48,7 @@ def capture_input(source_id):
         if not Path(identifier).is_file():
             raise ValueError('測試音檔不存在')
         return '', 'test-wav', [
-            'ffmpeg', '-loglevel', 'error', '-re', '-f', 'lavfi', '-t', os.getenv('PROJECT_A_VOICE_TEST_DELAY', '1.5'), '-i', 'anullsrc=r=16000:cl=mono',
+            'ffmpeg', '-nostdin', '-loglevel', 'error', '-re', '-f', 'lavfi', '-t', os.getenv('PROJECT_A_VOICE_TEST_DELAY', '1.5'), '-i', 'anullsrc=r=16000:cl=mono',
             '-re', '-i', identifier, '-re', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono',
             '-filter_complex', '[0:a][1:a][2:a]concat=n=3:v=0:a=1,aresample=16000', '-ac', '1', '-f', 's16le', '-']
     if scheme == 'pulse':
