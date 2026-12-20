@@ -25,6 +25,8 @@ def create_tables(db):
 # its seed stay unchanged, so older databases and the demo reset keep working).
 VISION_COLUMNS = ("object_id", "name_en", "color", "xy_mm", "yaw_deg", "width_mm", "graspable",
                   "center_px", "size_px", "confidence", "seen_at", "registered_by")
+# Added 2026-12-19 night: the local appearance signature (identity after registration) and the long side.
+VISION_EXTRA_COLUMNS = (("signature", "TEXT"), ("length_mm", "REAL"))
 
 
 def create_vision_table(db):
@@ -32,6 +34,10 @@ def create_vision_table(db):
         object_id TEXT PRIMARY KEY, name_en TEXT, color TEXT, xy_mm TEXT, yaw_deg REAL, width_mm REAL,
         graspable INTEGER, center_px TEXT, size_px TEXT, confidence REAL, seen_at REAL, registered_by TEXT
     )""")
+    present = {row[1] for row in db.execute("PRAGMA table_info(object_vision)")}
+    for column, kind in VISION_EXTRA_COLUMNS:
+        if column not in present:
+            db.execute(f"ALTER TABLE object_vision ADD COLUMN {column} {kind}")
 
 
 def ensure_locations(db):

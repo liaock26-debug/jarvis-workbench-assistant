@@ -16,7 +16,7 @@ import time
 from project_a_llm.voice_capture import load_settings
 from project_a_llm.jarvis_microphones import capture_input
 from project_a_llm.chat_identity import DEFAULT_ASSISTANT_NAME, assistant_introduction
-from project_a_llm.chat_core import END_VOICE_REPLY
+from project_a_llm.chat_core import CLAIMS_ACTION, END_VOICE_REPLY
 from project_a_llm.inventory import traditional
 from project_a_llm.jarvis_tts import (
     TtsSynthesizer, clean_spoken_text, load_tts_settings, speech_segments, split_speech_segments,
@@ -84,8 +84,180 @@ def unspoken_part(answer, spoken, wake_name=""):
 
 
 
+# Streamed speech must never say something the turn may still take back: a sentence that claims or
+# promises an action is held until a tool has really done something in this turn, or the turn ends.
+STREAM_HOLD = re.compile(CLAIMS_ACTION.pattern
+                         + r"|我(?:來|去|會|可以|就)?(?:幫|替|為)(?:你|您)(?:把|將|拿|搬|放|取|歸位|整理|收|送|通知|問)"
+                         + r"|(?:好的?|沒問題|收到|可以)[，,、]?\s*我?(?:這就|馬上|現在|立刻)?(?:把|將|去拿|來拿|幫你|幫您)")
+BACKED_EXECUTIONS = {"dispatched", "completed", "simulated", "simulated_completed", "updated", "requested",
+                     "pending", "sent", "asked", "registered"}
+
+
+ACK_OPENING = re.compile(r"^\s*((?:好的|好|沒問題|收到|了解|可以|當然)[，,])\s*(\S.{3,})$", flags=re.S)
+
+
+def ack_split(sentence):
+    """(「好的，」, rest) for a first sentence that opens with a short acknowledgement (pre-cached, so it
+    plays at once while the rest is synthesised); None otherwise or with PROJECT_A_STREAM_ACK_SPLIT=0."""
+    match = ACK_OPENING.match(sentence or "")
+    if not match or not stream_switch("PROJECT_A_STREAM_ACK_SPLIT"):
+        return None
+    return match.group(1).replace(",", "，"), match.group(2)
+
+
+def stream_switch(name):
+    return os.getenv(name, "1") != "0"
+
+
 class VoiceCommandError(RuntimeError):
     """One command of a still-running speech worker failed; the voice loop can carry on."""
+
+class Announcement(str):
+    """A queued robot sentence; ``valid`` (optional) is asked again just before it is spoken."""
+    def __new__(cls, text, valid=None):
+        value = super().__new__(cls, text)
+        value.valid = valid
+        return value
+
+
+def still_valid(valid):
+    """An announcement is spoken unless its check says no; a check that fails does not silence it."""
+    if valid is None:
+        return True
+    try:
+        return bool(valid())
+    except Exception:
+        return True
+
+
+class Speaker:
+    """Say text aloud without the speech worker: replies to typed turns (`/cue` keys) and robot
+    announcements while voice is off or muted. Same TTS engine, sentence splitting, cache and
+    playback device as the voice loop; cancel() (Esc / stop) cuts it at once."""
+
+    def __init__(self, loop):
+        self.loop = loop
+        self.items = queue.Queue()
+        self.cancelled = threading.Event()
+        self.thread = None
+        self.proc = None
+        self.current = ""
+        self.lock = threading.Lock()
+
+    def say(self, text, sid=None, kind="say", valid=None):
+        text = str(text or "").strip()
+        if not text:
+            return False
+        self.items.put((text, sid, kind, valid))
+        with self.lock:
+            if not (self.thread and self.thread.is_alive()):
+                self.thread = threading.Thread(target=self.run, daemon=True, name="jarvis-speaker")
+                self.thread.start()
+        return True
+
+    def busy(self):
+        return bool(self.current) or not self.items.empty()
+
+    def cancel(self):
+        """Stop what is being said and drop everything queued."""
+        while True:
+            try:
+                self.items.get_nowait()
+            except queue.Empty:
+                break
+        self.cancelled.set()
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+
+    def run(self):
+        while True:
+            try:
+                text, sid, kind, valid = self.items.get(timeout=30)
+            except queue.Empty:
+                return
+            if not still_valid(valid):  # the situation changed while it waited (e.g. the owner answered)
+                self.loop.node.voice_event(sid or self.loop.sid, "announcement_dropped", text=text)
+                continue
+            self.cancelled.clear()
+            self.current = text
+            event_sid = sid or self.loop.sid
+            try:
+                self.loop.node.voice_event(event_sid, "say_start", spoken_text=text, source=kind)
+                done = self.speak(text)
+                self.loop.node.voice_event(event_sid, "say_end", spoken_text=text, completed=done)
+            except Exception as error:  # a failed sentence must not stop the speaker
+                self.loop.node.voice_event(event_sid, "say_error", error=str(error)[:200])
+            finally:
+                self.current = ""
+
+    def speak(self, text):
+        spoken = clean_spoken_text(text, self.loop.wake_name)
+        if not spoken:
+            return True
+        settings = load_tts_settings()
+        segments = speech_segments(spoken, settings) or [spoken]
+        playback = ["paplay"] + (["--device", os.environ["PROJECT_A_TTS_SINK"]]
+                                 if os.getenv("PROJECT_A_TTS_SINK") else [])
+        with tempfile.TemporaryDirectory(prefix="jarvis-say-") as directory:
+            folder = Path(directory)
+            ready = {}
+
+            def make(index):
+                wav = folder / f"seg_{index}.wav"
+                self.loop.tts.synthesize_to_file(segments[index], wav)
+                ready[index] = wav
+
+            make(0)
+            for index in range(len(segments)):
+                nxt = None
+                if index + 1 < len(segments):  # make the next sentence while this one plays
+                    nxt = threading.Thread(target=make, args=(index + 1,), daemon=True)
+                    nxt.start()
+                if self.cancelled.is_set() or not self.play(playback + [str(ready[index])]):
+                    return False
+                if nxt is not None:
+                    nxt.join(timeout=60)
+                    if index + 1 not in ready:
+                        return False
+            return True
+
+    def play(self, command):
+        self.proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        try:
+            while self.proc.poll() is None:
+                if self.cancelled.wait(0.05):
+                    self.proc.kill()
+                    self.proc.wait()
+                    return False
+            return self.proc.returncode == 0
+        finally:
+            self.proc = None
+
+
+WAKE_SETTINGS = Path.home() / ".cache/project_a/voice_settings.json"
+
+
+def default_wake_threshold():
+    """The wake threshold used when a start does not give one: PROJECT_A_WAKE_THRESHOLD if set, else
+    the value last chosen on a page (saved in ~/.cache/project_a/voice_settings.json), else 0.15 (2026-12-19 wake report)."""
+    if os.getenv("PROJECT_A_WAKE_THRESHOLD"):
+        return float(os.environ["PROJECT_A_WAKE_THRESHOLD"])
+    try:
+        value = float(json.loads(WAKE_SETTINGS.read_text(encoding="utf-8"))["wake_threshold"])
+        return value if 0.01 <= value <= 0.99 else 0.15
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0.15
+
+
+def save_wake_threshold(value):
+    try:
+        WAKE_SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+        WAKE_SETTINGS.write_text(json.dumps(dict(wake_threshold=value)), encoding="utf-8")
+    except OSError:
+        pass
+
 
 class VoiceLoop:
     def __init__(self, node):
@@ -103,6 +275,9 @@ class VoiceLoop:
         self.idle_seconds = float(os.getenv("PROJECT_A_VOICE_IDLE_SECONDS", "15"))
         self.status = dict(active=False, phase="off", text="", error="")
         self.tts = TtsSynthesizer()
+        self.muted = False          # microphones ignored, worker kept loaded (POST /api/voice mute)
+        self.speak_when_off = False  # set by the first spoken typed turn: announcements are said aloud
+        self.speaker = Speaker(self)
         self.pending_announcements = []
         self.playback = None
         self.barge_word = ""        # stop word heard while Jarvis spoke or the arm moved
@@ -116,28 +291,104 @@ class VoiceLoop:
             # Voice engine warm-up; with the online voice this also pre-makes every fixed sentence.
             self.later(5.0, self.tts.warm_up)
 
-    def announce(self, text):
-        """Queue a robot-initiated sentence; the voice loop speaks it between listening cycles."""
+    def announce(self, text, valid=None):
+        """Queue a robot-initiated sentence; the voice loop speaks it between listening cycles.
+        While muted, or while voice is off after a spoken typed turn, it is said at once instead.
+        ``valid`` (optional, no arguments) is called again right before the sentence is spoken; if it
+        returns False the sentence is dropped (voice event announcement_dropped). An exception in it
+        counts as True."""
         with self.lock:
-            if self.status.get("active"):
-                self.pending_announcements.append(text)
+            if self.status.get("active") and not self.muted:
+                self.pending_announcements.append(Announcement(text, valid) if valid is not None else text)
+                return
+            say_now = self.muted and self.status.get("active") or (
+                not self.status.get("active") and self.speak_when_off)
+        if say_now:
+            self.speaker.say(text, kind="announcement", valid=valid)
+
+    FLOOR_PHASES = ("awakened", "recording", "recognizing", "transcript", "processing", "speaking_final",
+                    "notice", "progress_speech", "interruption_reply", "waiting_busy", "interrupted",
+                    "barge_stop")
+
+    def floor_busy(self):
+        """Someone is talking or being understood, or Jarvis is speaking: a present owner could not be
+        answering a spoken question now. "listening" alone is idle: once speech starts it is "recording"."""
+        with self.lock:
+            busy = bool(self.status.get("active")) and self.status.get("phase") in self.FLOOR_PHASES
+            busy = busy or self.playback is not None
+        return busy or self.speaker.busy()
+
+    def say(self, text, sid=None, kind="say"):
+        """Speak now without the speech worker (typed turns, `/cue`). Works with voice off or muted."""
+        with self.lock:
+            self.speak_when_off = True
+        return self.speaker.say(text, sid, kind)
+
+    def say_reply(self, sid, turn_id, timeout=180):
+        """Speak a typed turn's final reply aloud once the chat node has finished it."""
+        with self.lock:
+            self.speak_when_off = True
+
+        def wait_and_say():
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                with self.node.lock:
+                    session = self.node.sessions.get(sid) or {}
+                    turn = next((t for t in session.get("turns", []) if t.get("turn_id") == turn_id), None)
+                    finished = turn is not None and not session.get("busy") and (
+                        turn.get("final") or turn.get("content") or turn.get("error"))
+                    if finished:
+                        text = turn.get("final") or turn.get("content") or "這次處理失敗，請看畫面的錯誤訊息。"
+                        break
+                time.sleep(0.1)
+            else:
+                return
+            self.speaker.say(text, sid, "reply")
+        threading.Thread(target=wait_and_say, daemon=True, name="jarvis-say-reply").start()
+
+    def set_muted(self, sid, muted):
+        """Keep the speech model loaded but ignore every microphone (no wake word, no capture, no
+        push-to-talk). Unmuting returns to waiting for the wake word within about a second."""
+        with self.lock:
+            if sid != self.sid or not self.status.get("active"):
+                raise ValueError("請先啟用語音對話")
+            self.muted = bool(muted)
+            self.status["muted"] = self.muted
+            if self.muted:
+                self.wake_event.clear()
+                self.pending_announcements.clear()
+        if self.muted:
+            self.command(op="wake", enabled=False)
+        self.node.voice_event(self.sid, "muted" if self.muted else "unmuted")
 
     def speak_announcements(self):
         with self.lock:
             queued, self.pending_announcements = self.pending_announcements, []
-        for text in queued:
+        spoken = False
+        for index, text in enumerate(queued):
             if self.stop_event.is_set():
                 break
-            self.speak(text, "notice")
-        return bool(queued)
+            if not still_valid(getattr(text, "valid", None)):
+                self.node.voice_event(self.sid, "announcement_dropped", text=str(text))
+                continue
+            self.speak(str(text), "notice")
+            spoken = True
+            if getattr(self, "notice_wake", False) or getattr(self, "notice_stopped", False):
+                with self.lock:  # cut short: the rest waits for the next pause
+                    self.pending_announcements[:0] = queued[index + 1:]
+                self.notice_stopped = False
+                break
+        return spoken
 
     def snapshot(self, sid):
         with self.lock:
             if sid != self.sid:
                 return dict(active=False, phase="other_session" if self.status["active"] else "off",
-                            text="", error="", tts=self.tts.status(), preload=dict(self.preload_state))
+                            text="", error="", tts=self.tts.status(), preload=dict(self.preload_state),
+                            muted=False, saying=self.speaker.current, wake_threshold=default_wake_threshold())
             result = dict(self.status, wake_name=self.wake_name, tts=self.tts.status(),
-                          preload=dict(self.preload_state))
+                          wake_threshold=getattr(self, "wake_threshold", None) if self.status.get("active") else default_wake_threshold(),
+                          preload=dict(self.preload_state), muted=self.muted, saying=self.speaker.current)
             result["playing"] = self.playback is not None
             if self.playback is not None:
                 started, levels = self.playback
@@ -177,18 +428,43 @@ class VoiceLoop:
             self.status["wake_count"] = self.status.get("wake_count", 0) + 1
             self.status["last_wake_at"] = time.time()
             phase = self.status["phase"]
-            accepted = phase == "waiting_wake" or (
-                phase == "speaking_final" and self.status.get("interruptible", False))
+            accepted = not self.muted and (phase == "waiting_wake" or (
+                phase == "speaking_final" and self.status.get("interruptible", False)))
         if accepted:
             self.wake_event.set()
             self.node.voice_event(self.sid, "wake", keyword=self.wake_name)
         return accepted
 
+    def set_wake_threshold(self, value):
+        """Change the wake-word threshold now (running worker included) and keep it for later starts."""
+        if isinstance(value, bool) or not isinstance(value, (float, int)) or not 0.01 <= value <= 0.99:
+            raise ValueError("喚醒門檻須介於 0.01 與 0.99")
+        value = round(float(value), 3)
+        save_wake_threshold(value)
+        if os.getenv("PROJECT_A_WAKE_THRESHOLD"):  # a launch-time setting is overridden by the page
+            os.environ["PROJECT_A_WAKE_THRESHOLD"] = str(value)
+        with self.lock:
+            self.wake_threshold = value
+            if getattr(self, "spec", None):
+                self.spec = self.spec[:4] + (value,) + self.spec[5:]
+        self.command(op="threshold", value=value)
+        holder = self.preloaded
+        if holder and holder["proc"].poll() is None:
+            try:
+                holder["proc"].stdin.write(json.dumps(dict(op="threshold", value=value)) + "\n")
+                holder["proc"].stdin.flush()
+                holder["spec"] = holder["spec"][:4] + (value,) + holder["spec"][5:]
+            except OSError:
+                pass
+        if self.sid:
+            self.node.voice_event(self.sid, "threshold", value=value)
+        return value
+
     def start(self, sid, think, threshold=None, keyword=DEFAULT_ASSISTANT_NAME, microphone='', always_listen=False):
         with self.lock:
             if not isinstance(keyword, str) or not re.fullmatch(r"[A-Za-z]+(?: [A-Za-z]+){0,3}", keyword) or not 3 <= len(keyword) <= 40:
                 raise ValueError("目前使用英文喚醒模型：請輸入 3–40 字元、最多四個英文單字")
-            threshold = float(os.getenv("PROJECT_A_WAKE_THRESHOLD", "0.25")) if threshold is None else threshold
+            threshold = default_wake_threshold() if threshold is None else threshold
             if isinstance(threshold, bool) or not isinstance(threshold, (float, int)) or not 0.01 <= threshold <= 0.99:
                 raise ValueError("喚醒門檻須介於 0.01 與 0.99")
             if self.thread and self.thread.is_alive():
@@ -210,18 +486,23 @@ class VoiceLoop:
                                microphone=microphone, microphone_label=label)
             self.spec = (python, source, label, capture_command, threshold, keyword)
             self.barge_word, self.barge_hold = "", False
+            self.muted = False
             self.thread = threading.Thread(target=self.run, args=(python, think, source, label, capture_command), daemon=True)
             self.thread.start()
 
     def stop(self, sid):
+        self.speaker.cancel()  # stop also cuts anything being said aloud
         if sid != self.sid:
             raise ValueError("請在啟動語音的會話停止")
         self.stop_event.set()
+        self.muted = False
 
     def manual_wake(self, sid):
         with self.lock:
             if sid != self.sid or not self.status["active"]:
                 raise ValueError("請先啟用語音對話")
+            if self.muted:
+                raise ValueError("語音已靜音：先取消靜音（V），或直接用按鍵送出這句")
             phase = self.status["phase"]
             self.manual_wake_at = time.monotonic()  # the next listen is a push-to-talk one
             if phase in ("waiting_wake", "idle_timeout", "task_finished", "wake_ready"):
@@ -231,8 +512,16 @@ class VoiceLoop:
             if phase == "speaking_final" and self.status.get("interruptible", False):
                 self.on_wake()
                 return
+            if phase == "notice" and stream_switch("PROJECT_A_NOTICE_LISTEN"):
+                # The key during a notice: stop it at once and listen from the press (queued notices wait).
+                self.notice_stopped = True
+                self.wake_event.set()
+                self.node.voice_event(self.sid, "wake", keyword=self.wake_name, manual=True, during="notice")
+                return
             if phase in ("listening", "recording", "awakened", "empty"):
-                # Already actively listening for speech!
+                # Already listening: make this capture a push-to-talk one, so the noise threshold
+                # cannot throw the words away.
+                self.command(op="force", pressed_at=self.manual_wake_at)
                 return
             raise ValueError("目前正在載入或處理中，請稍候")
 
@@ -306,6 +595,8 @@ class VoiceLoop:
                 self.status["barge_heard"] = event.get("text", "")
         elif phase == "barge_word":
             self.on_barge_word(event.get("command", ""), event.get("word", ""), event.get("text", ""))
+        elif phase == "notice_speech":  # someone began talking during a notice: kept for the next capture
+            self.node.voice_event(self.sid, "notice_speech", text=event.get("text", ""))
         elif phase == "warning":
             self.node.voice_event(self.sid, "worker_warning", error=event.get("error", ""))
         elif phase == "error" and proc.poll() is not None:
@@ -320,7 +611,7 @@ class VoiceLoop:
         python = os.getenv("PROJECT_A_ASR_PYTHON", ASR_PYTHON)
         source, label, capture_command = capture_input("")
         return (python, source, label, capture_command,
-                float(os.getenv("PROJECT_A_WAKE_THRESHOLD", "0.25")), DEFAULT_ASSISTANT_NAME)
+                default_wake_threshold(), DEFAULT_ASSISTANT_NAME)
 
     def preload(self, spec=None):
         """Load the ASR/KWS model ahead of time so 「開始語音」 is ready at once (the mic stays closed)."""
@@ -340,7 +631,12 @@ class VoiceLoop:
     def take_preloaded(self, spec):
         with self.lock:
             holder, self.preloaded = self.preloaded, None
-        if holder and holder["spec"] == spec and holder["proc"].poll() is None:
+        same = holder and holder["spec"][:4] + holder["spec"][5:] == spec[:4] + spec[5:]
+        if same and holder["proc"].poll() is None:
+            if holder["spec"][4] != spec[4]:  # only the wake threshold differs: tell it, no reload
+                holder["proc"].stdin.write(json.dumps(dict(op="threshold", value=spec[4])) + "\n")
+                holder["proc"].stdin.flush()
+                holder["spec"] = spec
             return holder
         if holder:
             self.kill_worker(holder["proc"])
@@ -360,9 +656,21 @@ class VoiceLoop:
         """A control word heard while Jarvis spoke or a turn ran (reader thread: no speaking here)."""
         with self.lock:
             phase = self.status.get("phase", "")
-            if not (self.barge_hold or self.status.get("interruptible")):
+            in_notice = phase == "notice" and stream_switch("PROJECT_A_NOTICE_LISTEN")
+            if not (self.barge_hold or self.status.get("interruptible") or in_notice):
                 return
             self.status["barge_heard"] = text
+        if command == "wake":
+            if in_notice:  # 「Jarvis」 during a notice: stop it and listen (the command is kept from there)
+                self.notice_wake = True
+                self.wake_event.set()
+                self.node.voice_event(self.sid, "notice_wake", word=word, text=text)
+            return
+        if command == "stop" and in_notice and not self.barge_hold:
+            self.notice_stopped = True
+            self.wake_event.set()  # 「停」 during a notice: stop talking (nothing else is running)
+            self.node.voice_event(self.sid, "barge_stop", word=word, text=text, during=phase)
+            return
         if command == "stop":
             with self.lock:
                 self.barge_word = word
@@ -421,6 +729,9 @@ class VoiceLoop:
     def synthesize_segment(self, text, wav_path, interruptible=False):
         if self.stop_event.is_set() or (interruptible and self.wake_event.is_set()):
             return False
+        pending = getattr(self, "tts_inflight", {}).get(text)
+        if pending is not None:
+            pending.wait(12)  # being synthesised ahead of time: wait for it and use the cache
         info = self.tts.synthesize_to_file(text, wav_path) or {}
         if info.get("fallback"):
             # The online voice was too slow or unreachable: this sentence used the Windows voice.
@@ -435,6 +746,8 @@ class VoiceLoop:
         levels = speech_levels(path)
         with self.lock:
             self.playback = (time.monotonic(), levels)
+        if self.sid:  # latency budget: when sound actually starts (not shown in the dashboard log)
+            self.node.voice_event(self.sid, "audio_out", seconds=round(len(levels) * 0.04, 2))
         try:
             return self.run_process(playback + [str(path)], interruptible=interruptible, timeout=180)
         finally:
@@ -448,9 +761,12 @@ class VoiceLoop:
         interruptible = interruptible and not introducing
         self.wake_event.clear()
         self.update(phase, spoken_text=text, interruptible=interruptible)
-        if interruptible or self.barge_hold:
+        # During a notice the name and the stop words still get through (PROJECT_A_NOTICE_LISTEN=0: off).
+        notice = phase == "notice" and stream_switch("PROJECT_A_NOTICE_LISTEN")
+        if interruptible or self.barge_hold or notice:
             # Only stop words interrupt: noise and back-channels no longer cut Jarvis off.
-            self.command(op="barge", enabled=True, spoken=text)
+            self.command(op="barge", enabled=True, spoken=text, notice=notice)
+        interruptible = interruptible or notice  # a notice cut by 「Jarvis」/「停」 stops at once
         # Avoid the synthesized voice saying its own wake word or UI prefixes/IDs into the mic.
         spoken = clean_spoken_text(text, self.wake_name, introducing=introducing)
         if not spoken:
@@ -503,13 +819,15 @@ class VoiceLoop:
             # Keep this sentence excluded for a moment: its echo may still reach the microphone.
             self.command(op="barge", enabled=self.barge_hold, spoken=text, echo_seconds=1.5)
 
-    def submit_when_free(self, text, think, speech_ended_at, wait_seconds=120):
+    def submit_when_free(self, text, think, speech_ended_at, wait_seconds=120, speech_ended_mono=None):
         """Hand an utterance to the chat node; if it is busy (e.g. the arm is carrying out an
         approved borrow in the background), wait for it instead of ending the voice conversation."""
         started, told = time.monotonic(), False
         while not self.stop_event.is_set():
             try:
-                return self.node.submit(self.sid, text, think, from_voice=True, speech_ended_at=speech_ended_at)
+                extra = {} if speech_ended_mono is None else dict(speech_ended_mono=speech_ended_mono)
+                return self.node.submit(self.sid, text, think, from_voice=True, speech_ended_at=speech_ended_at,
+                                        **extra)
             except ValueError as error:
                 busy = "上一輪" in str(error)
                 if not busy or time.monotonic() - started > wait_seconds:
@@ -526,11 +844,20 @@ class VoiceLoop:
 
     def wait_for_wake(self):
         self.wake_event.clear()
-        self.update("waiting_wake")
-        self.command(op="wake", enabled=True)
+        muted = self.muted
+        self.update("muted" if muted else "waiting_wake")
+        self.command(op="wake", enabled=not muted)
         while not self.stop_event.wait(0.1):
             if self.failure:
                 raise RuntimeError(self.failure)
+            if self.muted != muted:  # mute / unmute while waiting: no reload, about 0.1 s
+                muted = self.muted
+                self.wake_event.clear()
+                self.update("muted" if muted else "waiting_wake")
+                self.command(op="wake", enabled=not muted)
+                continue
+            if muted:
+                continue
             if self.wake_event.is_set():
                 self.command(op="wake", enabled=False)
                 self.update("awakened")
@@ -595,11 +922,111 @@ class VoiceLoop:
             said = True
         return said
 
+    def turn_backed(self, tid):
+        """True once a tool really did something in this turn (the arm was dispatched, a record was
+        updated, a request was sent): from then on a sentence about that action may be spoken."""
+        with self.node.lock:
+            events = list(self.node.sessions[self.sid].get("events", []))[-200:]
+        for event in events:
+            if event.get("turn_id") != tid:
+                continue
+            if event.get("kind") == "arm_dispatch":
+                return True
+            result = event.get("result") if event.get("kind") == "tool_end" else None
+            if isinstance(result, dict) and not result.get("error") and (
+                    result.get("execution") in BACKED_EXECUTIONS or result.get("request_id")):
+                return True
+        return False
+
+    def speech_is_cached(self, text):
+        """True when this sentence's online-voice audio is already on disk (it starts at once, so
+        splitting off 「好的，」 would only make the rest wait). Local engines count as cached."""
+        try:
+            from project_a_llm.jarvis_tts import edge_rate, edge_voice, validate_tts_settings
+            settings = validate_tts_settings({}, load_tts_settings())
+            if settings.get("engine") != "edge":
+                return True
+            spoken = clean_spoken_text(text, self.wake_name)
+            segments = speech_segments(spoken, settings) or [spoken]
+            if len(segments) != 1:
+                return False
+            _, wav = self.tts._edge_paths(re.sub(r"\s+", " ", segments[0]).strip(), edge_voice(),
+                                          edge_rate(settings["speed"]), settings)
+            return wav.is_file()
+        except Exception:
+            return False
+
+    def arm_dispatched(self, tid):
+        with self.node.lock:
+            events = list(self.node.sessions[self.sid].get("events", []))[-200:]
+        return any(e.get("turn_id") == tid and e.get("kind") == "arm_dispatch" for e in events)
+
+    def prefetch_speech(self, text):
+        """Synthesise a sentence ahead of time (fills the TTS cache) while an earlier one plays, so it
+        starts without a gap. Off with PROJECT_A_TTS_PREFETCH=0; failures are ignored (speak() will
+        synthesise it again normally)."""
+        spoken = clean_spoken_text(text, self.wake_name)
+        if not spoken or not stream_switch("PROJECT_A_TTS_PREFETCH"):
+            return
+        try:
+            segments = speech_segments(spoken, load_tts_settings()) or [spoken]
+        except Exception:
+            return
+        for segment in segments:
+            with self.lock:
+                inflight = self.__dict__.setdefault("tts_inflight", {})
+                if segment in inflight:
+                    continue
+                done = inflight[segment] = threading.Event()
+            def work(segment=segment, done=done):
+                try:
+                    with tempfile.TemporaryDirectory(prefix="jarvis-prefetch-") as directory:
+                        self.tts.synthesize_to_file(segment, Path(directory) / "p.wav")
+                except Exception:
+                    pass
+                finally:
+                    done.set()
+                    timer = threading.Timer(120, lambda: self.tts_inflight.pop(segment, None))
+                    timer.daemon = True
+                    timer.start()
+            threading.Thread(target=work, daemon=True, name="jarvis-prefetch").start()
+
     def _wait_for_answer(self, tid, stream_tts=False):
         started, announced = time.monotonic(), False
         spoken_prefix = ""
         interrupted_early = False
-        sentence_end = re.compile(r"^(.{6,}?[。！？!?\n])(.*)$", flags=re.S)
+        held = False  # a sentence that may depend on a tool result: the rest waits for the final answer
+        sentence_end = re.compile(r"^(.{3,}?[。！？!?\n])(.*)$", flags=re.S)  # 「筆在 A1。」 goes out alone
+        # A long first sentence starts at its first natural pause (PROJECT_A_STREAM_FIRST_PAUSE=0: off).
+        first_pause = re.compile(r"^(.{8,}?[，,、；;])(.{6,})$", flags=re.S)
+        streaming = stream_tts and stream_switch("PROJECT_A_STREAM_SPEECH")
+        watching = threading.Event()
+
+        def prefetch_ahead():
+            # Synthesise every complete sentence as soon as it has streamed in, while the voice loop
+            # is still busy saying the previous one.
+            seen = 0
+            while not watching.is_set() and not self.stop_event.is_set():
+                with self.node.lock:
+                    live = self.node.sessions[self.sid]["turns"][-1].get("content", "")
+                parts = re.findall(r"[^。！？!?\n]+[。！？!?\n]", live[seen:])
+                for part in parts:
+                    first = seen == 0
+                    seen += len(part)
+                    if len(part.strip()) >= 2 and not STREAM_HOLD.search(part):
+                        split = ack_split(part.strip()) if first else None
+                        self.prefetch_speech(split[1] if split else part.strip())
+                watching.wait(0.08)
+        if streaming:
+            threading.Thread(target=prefetch_ahead, daemon=True, name="jarvis-prefetch-watch").start()
+        try:
+            return self._wait_loop(tid, stream_tts, streaming, started, announced, spoken_prefix,
+                                   interrupted_early, held, sentence_end, first_pause)
+        finally:
+            watching.set()
+
+    def _wait_loop(self, tid, stream_tts, streaming, started, announced, spoken_prefix, interrupted_early, held,
+                   sentence_end, first_pause):
         while not self.stop_event.wait(0.06):
             if self.speak_barge_notices():
                 announced = True
@@ -607,14 +1034,27 @@ class VoiceLoop:
                 session = self.node.sessions[self.sid]
                 busy, state = session["busy"], session["phase"]
                 turn = dict(session["turns"][-1])
-            if stream_tts and busy and not interrupted_early:
+            if streaming and busy and not interrupted_early and not held:
                 live = turn.get("content", "")
                 if live.startswith(spoken_prefix):
                     unspoken = live[len(spoken_prefix):]
                     match = sentence_end.match(unspoken)
-                    if match:
-                        first_chunk = match.group(1).strip()
-                        spoken_prefix += match.group(1)
+                    chunk = match.group(1) if match else None
+                    if (chunk is None and not spoken_prefix and stream_switch("PROJECT_A_STREAM_FIRST_PAUSE")
+                            and len(unspoken) >= 16):
+                        pause = first_pause.match(unspoken)
+                        chunk = pause.group(1) if pause else None
+                    split = ack_split(chunk) if chunk and match and not spoken_prefix else None
+                    if split and not STREAM_HOLD.search(chunk) and not self.speech_is_cached(chunk.strip()):
+                        # 「好的，」 now (cached), the rest of the sentence on the next pass (being synthesised)
+                        self.prefetch_speech(split[1])
+                        chunk = chunk[:chunk.index(split[0][0]) + len(split[0])]
+                    if chunk and STREAM_HOLD.search(chunk) and not self.turn_backed(tid):
+                        held = True
+                        self.node.voice_event(self.sid, "stream_held", text=chunk.strip()[:40])
+                    elif chunk:
+                        first_chunk = chunk.strip()
+                        spoken_prefix += chunk
                         announced = True
                         if not self.speak(first_chunk, "speaking_final", interruptible=True):
                             interrupted_early = True
@@ -625,6 +1065,14 @@ class VoiceLoop:
                     turn["_spoken_prefix"] = spoken_prefix
                     turn["_interrupted_early"] = interrupted_early
                 return turn
+            # The arm started: say so at once instead of after 4 s of silence.
+            arm_started = (not announced and streaming and stream_switch("PROJECT_A_ARM_ACK")
+                           and time.monotonic() - started >= 0.2 and self.arm_dispatched(tid))
+            if arm_started:
+                self.speak("手臂正在搬運，我會等完成回報。", "progress_speech")
+                announced = True
+                self.update("processing")
+                continue
             if not announced and time.monotonic()-started >= 4:
                 self.speak("手臂正在搬運，我會等完成回報。" if "手臂" in state else
                            "我正在查詢資料，請稍等。" if "Inventory" in state else "我還在處理，請稍等一下。", "progress_speech")
@@ -690,6 +1138,8 @@ class VoiceLoop:
                     last_input = time.monotonic()
                     use_wake_buffer = not self.always_listen
                     while not self.stop_event.is_set():
+                        if self.muted:
+                            break  # muted mid-conversation: back to the (muted) wait, nothing more is taken in
                         remaining = self.idle_seconds-(time.monotonic()-last_input)
                         if not self.always_listen and remaining <= 0:
                             self.update("idle_timeout")
@@ -705,17 +1155,24 @@ class VoiceLoop:
                             listen_timeout = min(listen_timeout, 4)
                         if not use_wake_buffer and self.speak_announcements():
                             last_input = time.monotonic()
+                        if getattr(self, "notice_wake", False):
+                            self.notice_wake, use_wake_buffer = False, True  # capture from 「Jarvis」 on
+                            self.update("awakened")
                         drain_stale()
                         capture = load_settings()
                         # Push-to-talk: the person said they are talking, so noise must not discard it.
-                        forced = time.monotonic() - getattr(self, "manual_wake_at", -99.0) < 15
+                        pressed_at = getattr(self, "manual_wake_at", -99.0)
+                        forced = time.monotonic() - pressed_at < 15
                         self.manual_wake_at = -99.0
+                        # pressed_at: the worker starts a key-started capture just before the press
                         self.command(op="listen", timeout=listen_timeout, use_wake_buffer=use_wake_buffer,
-                                     capture=capture, forced=forced)
+                                     capture=capture, forced=forced, pressed_at=pressed_at if forced else None)
                         use_wake_buffer = False
                         phase, event = receive(timeout=listen_timeout + capture["max_seconds"] + 45)
                         if phase in ("empty", "stopped"):
                             continue
+                        if self.muted:
+                            break  # heard before the mute took effect: ignored
                         text = fix_transcript(normalize_utterance(event.get("text", ""), self.wake_name))
                         if not text:
                             continue
@@ -733,7 +1190,8 @@ class VoiceLoop:
                         if task_finished(text):
                             self.finish_conversation(text, "phrase")
                             break
-                        tid = self.submit_when_free(text, think, event.get("speech_ended_at"))
+                        tid = self.submit_when_free(text, think, event.get("speech_ended_at"),
+                                                    speech_ended_mono=event.get("speech_ended_mono"))
                         if tid is None:
                             continue
                         with self.lock:

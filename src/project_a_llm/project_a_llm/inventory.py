@@ -98,7 +98,8 @@ def storage_command(text):
                             person="@me" if "我的" in phrase else "")
         if re.fullmatch(
             r"(?:請)?(?:幫我)?(?:(?:清理|整理|清空|回收)(?:我的)?(?:工作區|(?:工作[台檯])?桌面)(?:上的東西|的東西|物品)?|"
-            r"(?:把|將)(?:我的)?(?:工作區|(?:工作[台檯])?桌面)(?:上的|裡的|的)?(?:東西|物品)(?:全部|都|通通)?(?:收回(?:去)?|收起來|放回原位|歸位))",
+            r"(?:把|將)(?:我的)?(?:工作區|(?:工作[台檯])?桌面)(?:上的|裡的|的)?(?:東西|物品)(?:全部|都|通通)?(?:收回(?:去)?|收起來|放回原位|歸位)|"
+            r"(?:把)?(?:我的)?(?:桌子|桌面|工作[台檯])(?:整理|收拾)(?:一下|乾淨)?|收拾(?:一下)?(?:我的)?(?:桌子|桌面|工作[台檯]))",
             phrase,
         ):
             return dict(action="tidy", item="", location="", person="@me" if "我的" in phrase else "")
@@ -123,7 +124,7 @@ def storage_command(text):
         if match:
             return dict(action="place", item=_clean_item_phrase(match["item"]),
                         location=lookup_scope(match[2]), person="@me" if "我的" in phrase else "")
-        match = re.fullmatch(item + r"(?:歸位|放回原位|放回原處|收回去|收起來)", phrase)
+        match = re.fullmatch(item + r"(?:歸位|放回原位|放回原處|收回去|收起來|收好|收進去|放回收納格)", phrase)
         if match:
             return dict(action="restore", item=_clean_item_phrase(match["item"]),
                         location="", person="@me" if "我的" in phrase else "")
@@ -308,7 +309,30 @@ REGISTER_PREFIX = "N"
 # Item names must survive split_items() and the fast-path parsers, so connectives are dropped.
 NAME_BREAKERS = re.compile(r"以及|和|跟|與|及|的|、|，|,")
 PRONOUN_NAMES = ("它", "這個", "那個", "東西")
-HINT_KEYS = ("name_en", "xy_mm", "yaw_deg", "width_mm")
+HINT_KEYS = ("name_en", "xy_mm", "yaw_deg", "width_mm", "length_mm", "signature")
+SIGNATURE_MAX_CHARS = 2048
+
+
+def _accepted_hint_fields():
+    try:
+        from project_a_arm_node.protocol import HINT_FIELDS
+    except ImportError:
+        return HINT_KEYS[:4]
+    return tuple(HINT_FIELDS)
+
+
+def _hint_fields():
+    """The hint fields the arm protocol accepts right now (signature/size only once it does)."""
+    accepted = _accepted_hint_fields()
+    return tuple(key for key in HINT_KEYS if key in accepted)
+
+
+def _signature(value):
+    """A stored appearance signature: any small JSON value, kept as JSON text (None if absent/too big)."""
+    if value is None or value == "" or value == []:
+        return None
+    text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return text if len(text) <= SIGNATURE_MAX_CHARS else None
 
 
 def registered_name(raw):
@@ -375,12 +399,15 @@ def register(db, command, text, actor):
     db.execute("INSERT INTO objects(object_id, name, owner, location, home_location) VALUES (?, ?, ?, ?, ?)",
                (object_id, name, actor, WORKTOP, home))
     xy, center, size = _pair(hints.get("xy_mm")), _pair(hints.get("center_px")), _pair(hints.get("size_px"))
-    db.execute("INSERT OR REPLACE INTO object_vision VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (
+    db.execute("""INSERT OR REPLACE INTO object_vision(object_id, name_en, color, xy_mm, yaw_deg, width_mm,
+        graspable, center_px, size_px, confidence, seen_at, registered_by, signature, length_mm)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
         object_id, str(hints.get("name_en") or "")[:64] or None, str(hints.get("color") or "")[:16] or None,
         json.dumps(xy) if xy else None, _number(hints.get("yaw_deg"), -360, 360),
         _number(hints.get("width_mm"), 0, 1000), None if graspable is None else int(graspable),
         json.dumps(center) if center else None, json.dumps(size) if size else None,
-        _number(hints.get("confidence"), 0, 1), _number(hints.get("seen_at"), 0, 1e12), actor))
+        _number(hints.get("confidence"), 0, 1), _number(hints.get("seen_at"), 0, 1e12), actor,
+        _signature(hints.get("signature")), _number(hints.get("length_mm"), 0, 2000)))
     return dict(registered=True, object_id=object_id, name=name, requested_name=base, owner=actor,
                 location=WORKTOP, home_location=home, graspable=graspable,
                 zone_full=bool(graspable and owner[1] and home is None))
@@ -394,7 +421,7 @@ def vision_hints(db):
     except sqlite3.OperationalError:
         return []
     for row in found:
-        for key in ("xy_mm", "center_px", "size_px"):
+        for key in ("xy_mm", "center_px", "size_px", "signature"):
             row[key] = json.loads(row[key]) if row.get(key) else None
         row["graspable"] = None if row.get("graspable") is None else bool(row["graspable"])
     return found
@@ -403,10 +430,18 @@ def vision_hints(db):
 def arm_hints(db, object_ids=None):
     """object_id -> the optional v1 ``hints`` for objects the arm was never taught."""
     result = {}
+    fields = _hint_fields()
     for row in vision_hints(db):
         if object_ids is not None and row["object_id"] not in object_ids:
             continue
-        hint = {key: row.get(key) for key in HINT_KEYS if row.get(key) is not None}
+        hint = {key: row.get(key) for key in fields if row.get(key) is not None}
+        if "size_mm" in _accepted_hint_fields() and row.get("length_mm") and row.get("width_mm"):
+            hint["size_mm"] = [row["length_mm"], row["width_mm"]]
+        if isinstance(hint.get("signature"), list) and len(hint["signature"]) > 64:
+            hint.pop("signature")
+        if (isinstance(hint.get("signature"), list) and len(hint["signature"]) == 8
+                and "signature_version" in _accepted_hint_fields()):
+            hint["signature_version"] = "rgb8"  # [mean R,G,B, std R,G,B, length, width]: the arm's own format
         if hint:
             result[row["object_id"]] = hint
     return result
@@ -430,9 +465,65 @@ def attach_hints(db, out):
     return out
 
 
+def observe(db, text, actor):
+    """Make the database follow what the camera saw (never moves anything physically).
+
+    ``text`` is JSON: {"seen": [{"object_id", "location", "xy_mm", "yaw_deg", "width_mm", "length_mm",
+    "signature"}], "looked": [areas the camera covered], "mark_missing": bool}. A seen item recorded
+    elsewhere is moved to where it was seen; with ``mark_missing`` an item recorded in a looked area but
+    not seen there becomes UNKNOWN. Items in the gripper are never touched. Returns the corrections so
+    Jarvis can say them ("你的筆不在 A1，我在桌面找到了").
+    """
+    if not actor or actor in ("UNKNOWN", RETIRED_USER_ID):
+        raise ValueError("只有已確認身分的使用者才能更新相機看到的位置。")
+    try:
+        data = json.loads(text or "{}")
+    except ValueError as error:
+        raise ValueError("觀察資料格式錯誤。") from error
+    if not isinstance(data, dict):
+        raise ValueError("觀察資料格式錯誤。")
+    seen = [entry for entry in data.get("seen") or [] if isinstance(entry, dict) and entry.get("object_id")]
+    looked = [area for area in data.get("looked") or [] if area in VALID_LOCATIONS]
+    db.execute("BEGIN IMMEDIATE")
+    create_vision_table(db)
+    records = {r["object_id"]: r for r in rows(db.execute(
+        "SELECT object_id, name, owner, location FROM objects"))}
+    corrections, seen_ids, learned = [], set(), []
+    for entry in seen:
+        oid, where = entry["object_id"], entry.get("location")
+        row = records.get(oid)
+        if row is None or oid in seen_ids:
+            continue
+        seen_ids.add(oid)
+        if where in VALID_LOCATIONS and row["location"] not in (where, "GRIPPER"):
+            db.execute("UPDATE objects SET location=? WHERE object_id=?", (where, oid))
+            corrections.append(dict(object_id=oid, name=row["name"], owner=row["owner"],
+                                    from_location=row["location"], to_location=where))
+        xy, signature = _pair(entry.get("xy_mm")), _signature(entry.get("signature"))
+        db.execute("INSERT OR IGNORE INTO object_vision(object_id, registered_by) VALUES (?, ?)", (oid, actor))
+        db.execute("""UPDATE object_vision SET xy_mm=COALESCE(?, xy_mm), yaw_deg=COALESCE(?, yaw_deg),
+            width_mm=COALESCE(?, width_mm), length_mm=COALESCE(?, length_mm),
+            signature=COALESCE(?, signature), seen_at=COALESCE(?, seen_at) WHERE object_id=?""", (
+            json.dumps(xy) if xy else None, _number(entry.get("yaw_deg"), -360, 360),
+            _number(entry.get("width_mm"), 0, 1000), _number(entry.get("length_mm"), 0, 2000),
+            signature, _number(entry.get("seen_at"), 0, 1e12), oid))
+        if signature:
+            learned.append(oid)
+    only = set(data["only"]) if isinstance(data.get("only"), list) else None
+    if data.get("mark_missing"):
+        for oid, row in records.items():
+            if oid not in seen_ids and row["location"] in looked and (only is None or oid in only):
+                db.execute("UPDATE objects SET location='UNKNOWN' WHERE object_id=?", (oid,))
+                corrections.append(dict(object_id=oid, name=row["name"], owner=row["owner"],
+                                        from_location=row["location"], to_location="UNKNOWN"))
+    return dict(observed=True, corrections=corrections, learned_signatures=learned, looked=looked)
+
+
 def execute(db, command, text, actor):
     if command.get("action") == "register":
         return register(db, command, text, actor)
+    if command.get("action") == "observe":
+        return observe(db, text, actor)
     if command.get("action") == "vision_hints":
         return {"objects": vision_hints(db)}
     text = traditional(text)

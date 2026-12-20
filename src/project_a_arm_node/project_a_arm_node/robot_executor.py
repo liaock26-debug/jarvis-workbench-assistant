@@ -28,6 +28,13 @@ from project_a_arm_node.protocol import (
 __all__ = ["ArmExecutor", "LAN_HEADER"]
 
 NON_FAULT_DRIVER_CODES = frozenset({"OBJECT_NOT_FOUND", "WRONG_OBJECT_IN_SLOT"})
+# Real-arm pre-checks that fail before anything moved (tm5_driver.PRECHECK_CODES): stay IDLE.
+PRECHECK_DRIVER_CODES = frozenset({"NOT_ARMED", "ROBOT_NOT_READY", "NOT_AT_HOME", "WORKTOP_FULL",
+                                   "LOCATION_NOT_TAUGHT", "PHOTO_DISABLED", "PERCEPTION_NOT_READY"})
+# Camera-checked outcomes after which the real arm says it stands at a safe pose (error details arm_safe=True):
+# report truthfully, stay IDLE so the next command works.
+SAFE_DRIVER_CODES = frozenset({"OBJECT_NOT_FOUND", "WRONG_OBJECT_IN_SLOT", "GRASP_FAILED", "GRASP_REFUSED",
+                               "ITEM_LOST_IN_TRANSIT", "WORKTOP_FULL", "CAMERA_TIMEOUT", "PERCEPTION_NOT_READY"})
 
 
 def _default_catalog():
@@ -57,6 +64,8 @@ class ArmExecutor:
         inventory_provider=None,
         clock=time.monotonic,
         wall=time.time,
+        allow_photo=False,
+        allow_look=False,
     ):
         self.lock = threading.RLock()
         self.driver = driver or DryRunDriver()
@@ -68,6 +77,10 @@ class ArmExecutor:
         self.inventory_provider = inventory_provider
         self.clock = clock
         self.wall = wall
+        # `photo` (desk-scan bonus act) only when the driver can take a picture and the node opts in.
+        self.allow_photo = bool(allow_photo) and hasattr(self.driver, "take_photo")
+        # `look` (camera reports what lies in each area) only for a driver that can see and a node that opts in.
+        self.allow_look = bool(allow_look) and hasattr(self.driver, "look_areas")
 
         self.boot_id = str(uuid.uuid4())
         self.seq = 0
@@ -213,7 +226,12 @@ class ArmExecutor:
                 rid = ""
             original = self.requests.get(rid, {}).get("last_event")
             try:
-                data = validate_message(raw, control=control)
+                if not control and not self.allow_photo and isinstance(raw, dict) and raw.get("command") == "photo":
+                    raise ProtocolError("INVALID_COMMAND", "This arm does not support photo (desk scan disabled)")
+                if not control and not self.allow_look and isinstance(raw, dict) and raw.get("command") == "look":
+                    raise ProtocolError("INVALID_COMMAND", "This arm does not support look (camera areas disabled)")
+                data = validate_message(raw, control=control, allow_photo=self.allow_photo,
+                                        allow_look=self.allow_look)
                 fingerprint = json.dumps([control, data], sort_keys=True, ensure_ascii=False)
                 if rid in self.requests:
                     record = self.requests[rid]
@@ -462,7 +480,7 @@ class ArmExecutor:
         for key in ("source_location", "target_location"):
             if key in data and data[key] not in self.valid_locations:
                 raise ProtocolError("UNKNOWN_LOCATION", data[key])
-        if cmd in ("pick", "handover", "store", "home") and self.held_object:
+        if cmd in ("pick", "handover", "store", "home", "photo", "look") and self.held_object:
             raise ProtocolError("GRIPPER_OCCUPIED", "Place or abort held object before this command")
         if cmd == "place" and self.held_object != obj:
             raise ProtocolError("NOT_HOLDING_OBJECT", "Requested object is not held")
@@ -491,6 +509,10 @@ class ArmExecutor:
             phases.append("SCANNING_WORKTOP")
         if cmd == "home":
             phases.append("HOMING")
+        if cmd == "photo":
+            phases.extend(["MOVING_TO_PHOTO_POSE", "CAPTURING", "RETURNING_HOME"])
+        if cmd == "look":
+            phases.extend(["LOOKING", "RETURNING_HOME"])
 
         timeout_sec = float(data.get("timeout_sec", DEFAULT_ACTION_TIMEOUT_SEC))
         ctx = ExecutionContext(data, self.clock() + timeout_sec, clock=self.clock)
@@ -710,6 +732,15 @@ class ArmExecutor:
                             "reason": "NO_HOME_LOCATION",
                         })
                         continue
+                    taught = getattr(self.driver, "location_taught", None)
+                    if callable(taught) and not taught(home_loc):
+                        # real arm with a partially taught site: never pick up what cannot be put away
+                        skipped_objects.append({
+                            "object_id": oid,
+                            "home_location": home_loc,
+                            "reason": "LOCATION_NOT_TAUGHT",
+                        })
+                        continue
                     occupant = self._slot_occupant_locked(
                         home_loc,
                         exclude_obj=oid,
@@ -799,6 +830,22 @@ class ArmExecutor:
             elif cmd == "home":
                 ctx.check()
                 self.driver.home(ctx)
+            elif cmd == "photo":
+                self._enter_phase(ctx, "MOVING_TO_PHOTO_POSE", 0, total)
+                captured = self.driver.take_photo(req.get("location"), ctx)
+                if isinstance(captured, dict):
+                    with self.lock:
+                        if self.active_ctx is ctx:
+                            self._emit("photo_captured", rid, location=req.get("location"), terminal=False, **captured)
+            elif cmd == "look":
+                self._enter_phase(ctx, "LOOKING", 0, total)
+                seen = self.driver.look_areas(req.get("location", "ALL"), ctx,
+                                              forward_photo=bool(req.get("forward_photo")))
+                with self.lock:
+                    if self.active_ctx is ctx:
+                        self._look_result = seen
+                        self._emit("look_result", rid, location=req.get("location", "ALL"), terminal=False,
+                                   look=copy.deepcopy(seen))
 
             with self.lock:
                 if self.active_ctx is not ctx:
@@ -898,12 +945,42 @@ class ArmExecutor:
             err = {"code": drv_err.code, "message": str(drv_err)}
             if getattr(drv_err, "details", None):
                 err.update(drv_err.details)
-            obj = self.active.get("object_id") if self.active else None
+            details = getattr(drv_err, "details", None) or {}
+            obj = (self.active.get("object_id") if self.active else None) or details.get("object_id")
+            safe = bool(details.get("arm_safe")) and drv_err.code in SAFE_DRIVER_CODES
             if drv_err.code == "OBJECT_NOT_FOUND" and obj and self.held_object != obj:
                 self.known_locations[obj] = "UNKNOWN"
                 if obj in self.inventory_catalog:
                     self.inventory_catalog[obj]["location"] = "UNKNOWN"
-            if drv_err.code in NON_FAULT_DRIVER_CODES and self.held_object is None:
+            lost = details.get("object_id") or obj or self.held_object
+            if drv_err.code == "ITEM_LOST_IN_TRANSIT" and lost:
+                # released or dropped somewhere: never claim it is held or at the target
+                if self.held_object == lost:
+                    self.held_object = None
+                self.gripper = "OPEN"
+                self.known_locations[lost] = "UNKNOWN"
+                if lost in self.inventory_catalog:
+                    self.inventory_catalog[lost]["location"] = "UNKNOWN"
+            if safe and drv_err.code == "GRASP_FAILED" and obj and self.held_object == obj:
+                self.held_object = None
+                self.gripper = "OPEN"
+                self.known_locations[obj] = (self.active or {}).get("source_location") or self.known_locations.get(obj)
+            if safe and drv_err.code == "WORKTOP_FULL" and details.get("returned_to") and obj:
+                # target full after the pick: the driver put the item back at its source
+                if self.held_object == obj:
+                    self.held_object = None
+                self.gripper = "OPEN"
+                self.known_locations[obj] = details["returned_to"]
+                if obj in self.inventory_catalog:
+                    self.inventory_catalog[obj]["location"] = details["returned_to"]
+            if safe and (self.held_object is None or drv_err.code == "WORKTOP_FULL"):
+                # perception outcome, arm at a safe pose (WORKTOP_FULL during place: still holding the item)
+                self.error = err
+                self.mode = "IDLE"
+                self._finish_locked("FAILED", err, physical=False)
+                self.phase = "IDLE"
+                self.progress = None
+            elif drv_err.code in (NON_FAULT_DRIVER_CODES | PRECHECK_DRIVER_CODES) and self.held_object is None:
                 # Vision reported slot empty / wrong object without hardware fault; stay IDLE.
                 self.error = err
                 self.mode = "IDLE"
@@ -947,6 +1024,14 @@ class ArmExecutor:
             else:
                 obj_loc = self.known_locations.get(obj)
         extra = {}
+        report = getattr(self.driver, "task_report", None)
+        if callable(report):
+            rep = report(data["request_id"])
+            if rep:
+                extra["perception"] = rep
+        if data.get("command") == "look" and getattr(self, "_look_result", None) is not None:
+            extra["look"] = self._look_result
+            self._look_result = None
         if returned_to is not None:
             extra["returned_to"] = returned_to
         if store_result is not None:

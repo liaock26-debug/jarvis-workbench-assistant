@@ -108,8 +108,13 @@ OPTIONAL_FIELDS = {
 # - "hints": optional vision hints for an object the arm was never taught (registered from a photo).
 PHOTO_COMMAND = "photo"
 PHOTO_LOCATIONS = ("Workbrench",)
-HINT_COMMANDS = ("pick", "place", "handover", "store")
-HINT_FIELDS = ("name_en", "xy_mm", "yaw_deg", "width_mm")
+HINT_COMMANDS = ("pick", "place", "handover", "store", "look")
+HINT_FIELDS = ("name_en", "xy_mm", "yaw_deg", "width_mm", "signature", "signature_version", "size_mm")
+# Additive v1 extension (2026-12-20 night): "look" -- the real arm photographs areas and returns what its
+# local detector sees per area (validate_message(..., allow_look=True)); optional "location" (an area or
+# "ALL") and "forward_photo" (also send the picture to the laptop's camera inbox).
+LOOK_COMMAND = "look"
+LOOK_ALL = "ALL"
 INJECTABLE_FAULTS = (
     "none",
     "object_not_found",
@@ -194,13 +199,28 @@ def _validate_hint(hint):
     for key, low, high in (("yaw_deg", -360, 360), ("width_mm", 0, 1000)):
         if hint.get(key) is not None:
             require_finite(hint[key], low, high, "hints." + key)
+    sig = hint.get("signature")  # opaque appearance vector; its meaning is named by signature_version
+    if sig is not None:
+        if not isinstance(sig, list) or not 1 <= len(sig) <= 64:
+            raise ProtocolError("INVALID_REQUEST", "hints.signature must be a list of 1..64 numbers")
+        for value in sig:
+            require_finite(value, -1e6, 1e6, "hints.signature")
+    version = hint.get("signature_version")
+    if version is not None and (not isinstance(version, str) or not 0 < len(version) <= 32):
+        raise ProtocolError("INVALID_REQUEST", "hints.signature_version must be a short string")
+    size = hint.get("size_mm")
+    if size is not None:
+        if not isinstance(size, list) or len(size) != 2:
+            raise ProtocolError("INVALID_REQUEST", "hints.size_mm must be [length_mm, width_mm]")
+        for value in size:
+            require_finite(value, 0, 1000, "hints.size_mm")
 
 
 def validate_hints(hints, cmd):
-    """Optional grasp hints: one object for pick/place/handover, {object_id: hint} for store."""
+    """Optional grasp hints: one object for pick/place/handover, {object_id: hint} for store and look."""
     if cmd not in HINT_COMMANDS:
         raise ProtocolError("INVALID_REQUEST", f"Unexpected hints for {cmd}")
-    if cmd == "store":
+    if cmd in ("store", "look"):
         if not isinstance(hints, dict) or len(hints) > 32 or any(
                 not isinstance(key, str) or not key.strip() or len(key) > 128 for key in hints):
             raise ProtocolError("INVALID_REQUEST", "store hints must map up to 32 object IDs to hints")
@@ -210,7 +230,8 @@ def validate_hints(hints, cmd):
         _validate_hint(hints)
 
 
-def validate_message(data, control=False, *, allow_retrieve=False, enforce_zones=True, allow_photo=False):
+def validate_message(data, control=False, *, allow_retrieve=False, enforce_zones=True, allow_photo=False,
+                     allow_look=False):
     """Validate an incoming ARM_API_V1 command or control dictionary."""
     if not isinstance(data, dict):
         raise ProtocolError("INVALID_REQUEST", "JSON object required")
@@ -227,8 +248,10 @@ def validate_message(data, control=False, *, allow_retrieve=False, enforce_zones
             "user_id",
             "hints",
         }
-        if allow_photo:
+        if allow_photo or allow_look:
             allowed |= {"location"}
+        if allow_look:
+            allowed |= {"forward_photo"}
     extra = set(data) - allowed
     if extra:
         raise ProtocolError("INVALID_REQUEST", "Unknown fields: " + ", ".join(sorted(extra)))
@@ -242,6 +265,8 @@ def validate_message(data, control=False, *, allow_retrieve=False, enforce_zones
     valid_commands = CONTROLS if control else (*COMMANDS, "retrieve") if allow_retrieve else COMMANDS
     if allow_photo and not control:
         valid_commands = (*valid_commands, PHOTO_COMMAND)
+    if allow_look and not control:
+        valid_commands = (*valid_commands, LOOK_COMMAND)
     cmd = data["command"]
     if cmd not in valid_commands:
         raise ProtocolError("INVALID_COMMAND", f"Unsupported command: {cmd}")
@@ -254,8 +279,12 @@ def validate_message(data, control=False, *, allow_retrieve=False, enforce_zones
     for key in ("object_id", "object_ids", "source_location", "target_location", "target_request_id"):
         if key in data and key not in required and key not in optional:
             raise ProtocolError("INVALID_REQUEST", f"Unexpected {key} for {cmd}")
-    if "location" in data and cmd != PHOTO_COMMAND:
+    if "location" in data and cmd not in (PHOTO_COMMAND, LOOK_COMMAND):
         raise ProtocolError("INVALID_REQUEST", f"Unexpected location for {cmd}")
+    if "forward_photo" in data and (cmd != LOOK_COMMAND or not isinstance(data["forward_photo"], bool)):
+        raise ProtocolError("INVALID_REQUEST", "forward_photo is a boolean for look only")
+    if cmd == LOOK_COMMAND and data.get("location", LOOK_ALL) not in (*VALID_LOCATIONS, LOOK_ALL):
+        raise ProtocolError("UNKNOWN_LOCATION", "look location must be a known area or ALL")
     if cmd == PHOTO_COMMAND and data.get("location") not in PHOTO_LOCATIONS:
         raise ProtocolError("UNKNOWN_LOCATION", "photo location must be Workbrench")
     if "hints" in data:

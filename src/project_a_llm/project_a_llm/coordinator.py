@@ -438,6 +438,13 @@ class Coordinator:
                     self.grants[(request["requester"], object_id)] = expiry
             return dict(request)
 
+    def override(self, request_id, decision, text="操作員手動覆寫（訊息管道失靈）"):
+        """The operator records the owner's answer by hand when the messaging channel failed.
+
+        Stored with channel / decided_by "operator" so the record never looks like a real reply.
+        """
+        return self.resolve(request_id, decision, by="operator", channel="operator", text=text)
+
     def mark_executed(self, request_id, receipt=None):
         with self.lock:
             request = self.requests.get(request_id)
@@ -449,13 +456,24 @@ class Coordinator:
                     for object_id in request["object_ids"]:
                         self.grants.pop((request["requester"], object_id), None)
 
-    def tick(self):
-        """Advance timers. Returns events: escalated / remote_decision / expired."""
+    def tick(self, hold_voice=False):
+        """Advance timers. Returns events: escalated / remote_decision / expired.
+
+        hold_voice: the owner cannot be answering a spoken question right now (Jarvis is still
+        talking, or somebody's sentence is being recorded or processed), so the countdown to
+        "the owner did not answer" stands still. Without it the question's own playback and the
+        owner's answer in flight were counted as silence, and the escalation fired just before
+        the approval arrived.
+        """
         events, escalate = [], []
         with self.lock:
             now = self.clock()
+            last, self.last_tick = getattr(self, "last_tick", None), now
+            paused = min(5.0, max(0.0, now - last)) if hold_voice and last is not None else 0.0
             pending = [r for r in self.requests.values() if r["state"] == "pending"]
             for request in pending:
+                if paused and request["channel"] == "voice" and request["asked_voice_at"] is not None:
+                    request["asked_voice_at"] += paused
                 if now - request["created"] > self.request_ttl:
                     request.update(state="expired", updated=now)
                     events.append(dict(kind="expired", request=dict(request)))
@@ -498,7 +516,7 @@ class Coordinator:
                 ok = request.get("execution") in ("completed", "simulated", "simulated_completed", "noop")
                 state += ("，已搬運完成" if ok else f"，搬運未完成（{request.get('execution')}）") \
                     if request.get("executed") else "，正在搬運中"
-            via = {"voice": "當面", "mock": "訊息", "discord": "Discord"}.get(
+            via = {"voice": "當面", "mock": "訊息", "discord": "Discord", "operator": "操作員代為記錄"}.get(
                 request.get("decision_channel") or request.get("channel"), "")
             minutes = max(0, int((self.clock() - request["updated"]) // 60))
             when = "剛剛" if minutes == 0 else f"{minutes} 分鐘前"

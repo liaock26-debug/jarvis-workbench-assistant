@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis 提示鍵（操作員）</title>
+<style>
+:root{--bg:#0f141b;--panel:#18202b;--line:#2a3544;--text:#e6edf3;--muted:#8b98a8;--accent:#3b82f6;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444;--a:#38bdf8;--b:#f472b6}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.35 "Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif}
+body{display:flex;flex-direction:column;overflow:hidden}
+kbd{display:inline-block;min-width:1.7em;padding:1px 5px;border:1px solid #475569;border-bottom-width:2px;border-radius:4px;background:#0b1017;font:600 12px/1.3 Consolas,monospace;text-align:center;color:#fff}
+header{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:15px;margin:0 6px 0 0;white-space:nowrap}
+.badge{padding:2px 8px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}
+.mode-voice{background:#1d4ed8}.mode-keys{background:#15803d}.mode-unknown{background:#475569}.mode-bad{background:#b91c1c}
+.lights{display:flex;gap:8px;margin-left:auto}
+.light{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;background:#475569}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+#focusBar{padding:3px 10px;font-weight:700;font-size:13px;text-align:center;background:#14532d;color:#dcfce7}
+#focusBar.off{padding:10px;font-size:17px;background:#b91c1c;color:#fff}
+#banner{display:none;padding:6px 10px;font-weight:600}
+#banner.show{display:block}#banner.info{background:#1e3a5f}#banner.warn{background:#7c4a03}#banner.bad{background:#7f1d1d}#banner.ok{background:#14532d}
+#errors{display:none;margin:8px 10px;padding:8px 10px;border:2px solid var(--bad);border-radius:6px;background:#2a0f12}
+#errors.show{display:block}#errors li{margin:2px 0}
+#status{display:grid;grid-template-columns:auto 1fr;gap:2px 8px;padding:6px 10px;border-bottom:1px solid var(--line);font-size:13px}
+.g{color:var(--muted)}
+#status .k{color:var(--muted);white-space:nowrap}
+#status .v{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#reply{color:#fde68a}
+.chip{display:inline-block;padding:0 6px;border-radius:4px;font-size:12px;font-weight:700;color:#0b1017}
+.chip.U_A{background:var(--a)}.chip.U_B{background:var(--b)}.chip.none{background:#64748b;color:#fff}
+#pending.has{color:var(--warn);font-weight:700}
+main{flex:1;overflow-y:auto;padding:4px 6px 8px}
+.act{margin:8px 4px 2px;font-size:12px;color:var(--muted);font-weight:700;letter-spacing:.5px}
+.cue{display:grid;grid-template-columns:34px 22px 1fr;align-items:start;gap:6px;padding:5px 6px;margin:2px 0;border:1px solid transparent;border-radius:6px;cursor:pointer}
+.cue:hover{background:#1b2532}
+.cue .num{color:var(--muted);font-size:11px;text-align:center;padding-top:3px}
+.cue .say{font-size:14px}
+.cue .lab{font-size:12px;color:var(--muted)}
+.cue .exp{font-size:12px;color:#94a3b8;font-style:italic}
+.cue.next{border-color:var(--accent);background:#14233a;box-shadow:0 0 0 2px #1d4ed855}
+.cue.next .say{font-size:16px;font-weight:700}
+.cue.sent{opacity:.55}.cue.sent .num::after{content:" ✓";color:var(--ok)}
+.cue.fail{border-color:var(--bad)}
+.cue .tag{font-size:11px;padding:0 4px;border-radius:3px;background:#334155;margin-left:4px}
+.fb .cue{border-style:dashed;border-color:#475569}
+footer{background:var(--panel);border-top:1px solid var(--line);padding:5px 8px;font-size:12px}
+footer .row{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+footer .g{color:var(--muted)}
+footer .em{color:#fecaca}
+footer .ov{color:#fde68a}
+.wired{font-size:11px;color:var(--muted);margin-top:3px}
+.wired b{color:#fbbf24}
+@media print{
+ :root{--bg:#fff;--panel:#fff;--text:#000;--muted:#444;--line:#999}
+ body{overflow:visible;height:auto;display:block}
+ header .lights,#status,#banner,.wired{display:none}
+ main{overflow:visible}
+ .cue{break-inside:avoid;border:1px solid #bbb}
+ .cue.next,.cue.sent{opacity:1;background:none;box-shadow:none}
+ kbd{background:#fff;color:#000;border-color:#000}
+ footer{position:static;border:2px solid #000;margin-top:8px}
+}
+</style>
+</head>
+<body>
+<div id="focusBar">⌨ 鍵盤在這頁（/cue）</div>
+<header>
+  <h1>🎬 提示鍵</h1>
+  <span id="mode" class="badge mode-unknown">模式：讀取中</span>
+  <span id="speakState" class="badge mode-unknown" title="按 S 切換">朗讀：—</span>
+  <span id="setBadge" class="badge mode-unknown" title="按 O 切換">正常版台詞</span>
+  <span id="cutBadge" class="badge mode-unknown" title="用滑鼠點兩下切換台詞版本（2 秒內）">14 句版</span>
+  <div class="lights">
+    <span class="light" id="lGemini"><span class="dot"></span>Gemini</span>
+    <span class="light" id="lDiscord"><span class="dot"></span>Discord</span>
+    <span class="light" id="lArm"><span class="dot"></span>手臂</span>
+  </div>
+</header>
+<div id="banner"></div>
+<div id="errors"><b>⚠ 提示詞檔案有問題（按鍵暫停使用）：</b><ul id="errList"></ul><div id="errPath" class="g"></div>改好存檔後按 <kbd>F5</kbd> 重新載入。</div>
+<section id="status">
+  <span class="k">最後一句</span><span class="v" id="heard">—</span>
+  <span class="k">Jarvis</span><span class="v" id="reply">—</span>
+  <span class="k">手臂</span><span class="v" id="arm">—</span>
+  <span class="k">借用請求</span><span class="v" id="pending">無</span>
+</section>
+<main id="list"></main>
+<footer>
+  <div class="row">
+    <span><kbd>Enter</kbd>/<kbd>→</kbd> 送出下一句（語音模式要按兩下）</span>
+    <span><kbd>↑</kbd><kbd>↓</kbd> 移動（不送出）</span>
+    <span>或直接按每句前面的鍵</span>
+    <span><kbd>L</kbd> 重送上一句</span>
+    <span><kbd>V</kbd> 語音 ↔ 按鍵（麥克風靜音）</span>
+    <span><kbd>空白</kbd> 直接說（語音模式）</span>
+    <span><kbd>S</kbd> 回覆念／不念</span>
+    <span><kbd>O</kbd> 離線版台詞（Gemini 掛掉）</span>
+    <span><kbd>M</kbd><kbd>M</kbd> 聲音：線上 ↔ Windows</span>
+  </div>
+  <div class="row em">
+    <span><kbd>Esc</kbd> 暫停手臂</span>
+    <span><kbd>C</kbd> 繼續</span>
+    <span><kbd>X</kbd><kbd>X</kbd> 放棄並放回</span>
+    <span><kbd>Z</kbd><kbd>Z</kbd> 工作台重設</span>
+    <span id="fbLegend"></span>
+  </div>
+  <div class="row ov">
+    <span>Discord 完全失靈時：<kbd>A</kbd><kbd>A</kbd> 手動覆寫「同意」 · <kbd>D</kbd><kbd>D</kbd> 手動覆寫「拒絕」（記為操作員代為記錄，不會發 Discord）</span>
+  </div>
+  <div class="row g"><span>兩個同樣的鍵 = 2 秒內按兩下才會執行。</span></div>
+  <div class="wired" id="wired"></div>
+</footer>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+async function api(path,body){
+ const r=await fetch(path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ let j={};try{j=await r.json()}catch(_){}
+ if(!r.ok){const e=new Error(j.error||('HTTP '+r.status));e.status=r.status;throw e}
+ return j;
+}
+const SESSION_KEY='workbench-demo-session';   // shared with /demo so both follow one conversation
+const STORE='jarvis-cue-state';
+let CUES=null, FLAT=[], FALLBACKS=[], BYKEY={};
+let S=null, sid='', voiceActive=false, voiceMuted=false, serverSpeech=false, channel='mock', armState='', lastCue=null;
+let ui=JSON.parse(localStorage.getItem(STORE)||'{}');
+/* Cue file = cut × offline: "" (config/demo_cues.json), "offline", "showcase", "showcase_offline".
+   ui.cut picks the cut (clicked on the badge, or /cue?cut=showcase); O still toggles offline. */
+{const q=new URLSearchParams(location.search).get('cut');if(q!==null)ui.cut=q==='showcase'?'showcase':'';}
+ui.cut=ui.cut==='showcase'?'showcase':'';ui.off=ui.off||ui.set==='offline'||ui.set==='showcase_offline';
+ui.set=[ui.cut,ui.off?'offline':''].filter(Boolean).join('_');
+ui.cur=ui.cur||0; ui.sent=ui.sent||{}; if(ui.speak===undefined)ui.speak=true;
+const save=()=>localStorage.setItem(STORE,JSON.stringify(ui));
+const NAMES={U_A:'員工A',U_B:'員工B'};
+const uname=u=>(CUES&&CUES.speakers&&CUES.speakers[u])||NAMES[u]||u||'未知';
+
+/* ---------- banner ---------- */
+let bannerTimer=null;
+function banner(text,kind='info',ms=4500){
+ const b=$('banner');b.textContent=text;b.className='show '+kind;
+ clearTimeout(bannerTimer);if(ms)bannerTimer=setTimeout(()=>{b.className=''},ms);
+}
+
+/* ---------- cue file ---------- */
+async function loadCues(){
+ let r;
+ try{r=await api('/api/cues'+(ui.set?'?set='+encodeURIComponent(ui.set):''))}catch(e){r={ok:false,errors:['讀不到 /api/cues：'+e.message+'（Jarvis 服務是不是重新啟動前的舊版本？）'],acts:[],fallbacks:[]}}
+ CUES=r;FLAT=[];FALLBACKS=r.fallbacks||[];BYKEY={};
+ for(const act of r.acts||[])for(const c of act.cues)FLAT.push(c);
+ FLAT.forEach((c,i)=>{c.pos=i;if(c.key)BYKEY[c.key]=c});
+ for(const c of FALLBACKS)if(c.key)BYKEY[c.key]=c;
+ $('errors').classList.toggle('show',!r.ok);
+ $('errList').replaceChildren(...(r.errors||[]).map(t=>el('li',null,t)));
+ $('errPath').textContent=r.path?('檔案：'+r.path):'';
+ if(ui.cur>=FLAT.length)ui.cur=Math.max(0,FLAT.length-1);
+ document.title=(r.title||'提示鍵')+' · 操作員';
+ const sb=$('setBadge');sb.textContent=ui.off?'📴 離線版台詞':'正常版台詞';sb.className='badge '+(ui.off?'mode-voice':'mode-unknown');
+ const cb=$('cutBadge');cb.textContent=ui.cut?'🎭 展示版台詞（點兩下回 14 句版）':'14 句版（點兩下換展示版）';cb.className='badge '+(ui.cut?'mode-voice':'mode-unknown');
+ $('fbLegend').replaceChildren();
+ FALLBACKS.forEach((fb,i)=>{if(i)$('fbLegend').append(' · ');$('fbLegend').append(el('kbd',null,fb.key),' '+(fb.label||fb.say||''))});
+ if(!FALLBACKS.length)$('fbLegend').textContent='（未設定備援句）';
+ render();
+}
+function render(){
+ const list=$('list');list.replaceChildren();
+ if(!CUES)return;
+ const row=(c,fallback)=>{
+  const d=el('div','cue');d.dataset.pos=fallback?'':c.pos;
+  if(!fallback&&c.pos===ui.cur)d.classList.add('next');
+  if(!fallback&&ui.sent[c.pos])d.classList.add('sent');
+  d.append(el('div','num',fallback?'備援':'#'+c.index));
+  const k=el('div');k.append(el('kbd',null,c.key||'·'));d.append(k);
+  const body=el('div');
+  const top=el('div','say');
+  if(c.speaker)top.append(el('span','chip '+c.speaker,uname(c.speaker)),' ');
+  if(c.type==='say')top.append(c.say);
+  else if(c.type==='owner_reply')top.append(c.label,el('span','tag',channel==='discord'?'等手機':'代送（模擬訊息）'));
+  else if(c.type==='presence')top.append(c.label,el('span','tag',c.away?'設為不在':'設為在場'));
+  else if(c.type==='twin_scatter')top.append(c.label,el('span','tag',(c.scatter||[]).every(o=>scattered[o])?'✓ 3D 已移到桌上 '+c.scatter.join('、'):'3D 移到桌上 '+(c.scatter||[]).join('、')));
+  else if(c.type==='twin_drop')top.append(c.label,el('span','tag',dropped[c.drop]?'✓ 3D 桌上已放 '+c.drop+'（'+dropped[c.drop]+'）':'3D 桌面放'+c.drop));
+  else top.append(c.label,el('span','tag','手臂 '+c.command));
+  if(c.type==='say'&&c.drop)top.append(el('span','tag','3D 版先放'+c.drop));
+  if(c.type==='say'&&c.scatter)top.append(el('span','tag','3D 版先把 '+c.scatter.join('、')+' 移到桌上'));
+  body.append(top);
+  if(c.type==='say')body.append(el('div','lab',c.label));
+  if(c.expect)body.append(el('div','exp','→ '+c.expect));
+  if(c.note&&!fallback&&c.pos===ui.cur)body.append(el('div','lab',c.note));
+  d.append(body);
+  d.onclick=()=>{if(!fallback){ui.cur=c.pos;save();render()}};
+  return d;
+ };
+ for(const act of CUES.acts||[]){
+  list.append(el('div','act',act.name));
+  for(const c of act.cues)list.append(row(c,false));
+ }
+ if(FALLBACKS.length){const w=el('div','fb');w.append(el('div','act','備援（不在順序裡）'));for(const c of FALLBACKS)w.append(row(c,true));list.append(w)}
+ const n=list.querySelector('.cue.next');if(n)n.scrollIntoView({block:'nearest'});
+}
+
+/* ---------- session ---------- */
+async function ensureSession(){
+ if(sid){try{await api('/api/state?session_id='+sid);return sid}catch(e){if(e.status!==404)throw e;sid=''}}
+ const r=await api('/api/session',{user_id:''});sid=r.session_id;localStorage.setItem(SESSION_KEY,sid);return sid;
+}
+async function follow(){
+ try{const r=await api('/api/active-session');voiceActive=!!r.voice_active;if(r.session_id)sid=r.session_id}
+ catch(_){ }
+ if(!sid)sid=localStorage.getItem(SESSION_KEY)||'';
+}
+
+/* ---------- speaking replies aloud (keys mode) ---------- */
+// Normal path: the server says replies and announcements on the robot's own speakers (same voice, cache and
+// output device as the voice loop): cue keys post /api/chat with speak:true. The browser plays audio itself
+// (POST /api/tts {action:'preview'}) only as a fallback: an older server without that hook, or a
+// voice_say_error event from the server's speaker.
+// The server speaks announcements with voice off only after one speak:true turn or `say` since it started,
+// so before the first non-line action (phone reply, override, presence, arm) the page sends one short `say`.
+let speechArmedFor='';
+const spoken=new Set();let speakQ=Promise.resolve();let primed=false;let lastSeq=0;
+function browserSpeak(text,why){
+ if(!text)return;
+ text=text.replace(/\s+/g,' ').trim().slice(0,290);
+ speakQ=speakQ.then(async()=>{
+  try{
+   const r=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'preview',text})});
+   if(!r.ok)throw new Error('HTTP '+r.status);
+   const url=URL.createObjectURL(await r.blob());const a=new Audio(url);
+   await new Promise(res=>{a.onended=a.onerror=res;a.play().catch(e=>{banner('瀏覽器擋住了備援朗讀（'+e.name+'）：在這一頁點一下滑鼠再試；回覆仍顯示在畫面上','warn',8000);res()})});URL.revokeObjectURL(url);
+  }catch(e){banner('朗讀失敗（'+e.message+'）：回覆仍顯示在畫面上','warn')}
+ });
+ if(why)banner(why,'warn',6000);
+}
+function speakNew(state){
+ // Fallback only: an older server that ignores speak:true. Replies/announcements are then played here.
+ const items=[];
+ for(const t of state.turns||[])if(t.final)items.push(['t'+t.turn_id,t.final]);
+ for(const a of state.announcements||[])items.push(['a'+a.timestamp,a.text]);
+ for(const [id,text] of items){if(spoken.has(id))continue;spoken.add(id);if(primed&&!serverSpeech&&ui.speak&&!voiceActive)browserSpeak(text)}
+ primed=true;
+ // Server speaker failed on a sentence: play that sentence here instead.
+ let lastStart='';
+ for(const ev of state.events||[]){
+  if(ev.kind==='voice_say_start')lastStart=ev.spoken_text||'';
+  if(ev.seq<=lastSeq)continue;
+  if(ev.kind==='voice_say_error'&&lastStart&&ui.speak)browserSpeak(lastStart,'機器人喇叭念失敗（'+(ev.error||'?')+'）：改由這個分頁念');
+ }
+ const evs=state.events||[];if(evs.length)lastSeq=Math.max(lastSeq,evs[evs.length-1].seq||0);
+}
+async function armSpeech(){
+ // One short line so later announcements are spoken with voice off (see note above).
+ if(!serverSpeech||!ui.speak||speechArmedFor===sid||(voiceActive&&!voiceMuted))return;
+ try{await api('/api/voice',{session_id:sid,action:'say',text:'收到。'});speechArmedFor=sid}catch(_){ }
+}
+
+/* ---------- polling ---------- */
+const NOTIFY_LABEL={mock:'模擬訊息',discord:'Discord',voice:'當面',operator:'操作員代為記錄'};
+function setLight(id,cls,title){const l=$(id);l.querySelector('.dot').className='dot '+cls;l.title=title}
+async function poll(){
+ await follow();
+ if(!sid){try{await ensureSession()}catch(e){S=null;setLight('lGemini','bad','Jarvis 服務沒有回應：'+e.message);paint();return}}
+ try{S=await api('/api/state?session_id='+sid)}
+ catch(e){S=null;if(e.status===404){sid='';localStorage.removeItem(SESSION_KEY)}else setLight('lGemini','bad','Jarvis 服務沒有回應：'+e.message)}
+ if(S){voiceActive=!!(S.voice&&S.voice.active)||(!!S.voice_session_id&&S.voice_session_id===sid);
+  voiceMuted=voiceActive&&!!(S.voice&&S.voice.muted);serverSpeech=!!S.voice&&('saying' in S.voice);speakNew(S)}
+ paint();
+}
+let discord=null;
+async function pollDiscord(){try{discord=await api('/api/discord')}catch(_){discord=null}}
+function paint(){
+ const m=$('mode');
+ if(!S){m.className='badge mode-unknown';m.textContent=sid?'連線中…':'按鍵模式（尚未開始對話）'}
+ else if(voiceActive&&!voiceMuted){m.className='badge mode-voice';m.textContent='🎤 語音模式'}
+ else if(voiceMuted){m.className='badge mode-keys';m.textContent='⌨ 按鍵模式（麥克風靜音）';m.title='語音模型仍載入中，按 V 約 0.1 秒就回到語音模式'}
+ else{m.className='badge mode-keys';m.textContent='⌨ 按鍵模式（語音未開）';m.title='按 V 啟動語音（載入約 15 秒）'}
+ const sp=$('speakState');sp.className='badge '+(ui.speak?'mode-keys':'mode-unknown');
+ const saying=S&&S.voice&&S.voice.saying;
+ // At-a-glance warnings for the operator who is also speaking: audio arriving late (same rule as /demo).
+ const vd=(S&&S.voice&&S.voice.diagnostics)||{};const lag=Number(vd.stream_behind_s||0);
+ if(voiceActive&&!voiceMuted&&vd.age_seconds!=null&&vd.age_seconds<1.5&&lag>1.5){m.textContent+=` ⚠收音晚 ${lag.toFixed(0)} 秒 → 按 V`;m.className='badge mode-bad'}
+ const vphase=(S&&S.voice&&S.voice.phase)||'';
+ sp.textContent=voiceActive&&!voiceMuted?(/speak|notice/.test(vphase)?'🔊 Jarvis 說話中・請等一下':'朗讀：由語音迴圈負責'):saying?'🔊 念：'+saying.slice(0,14)+(saying.length>14?'…':''):
+  (ui.speak?(serverSpeech||!S?'🔊 朗讀：機器人喇叭':'🔊 朗讀：這個分頁（備援）'):'🔇 回覆不念');
+ if(!S){for(const id of ['heard','reply','arm'])$(id).textContent='—';$('pending').textContent='無';return}
+ const turn=(S.turns||[]).slice(-1)[0];
+ const h=$('heard');h.replaceChildren();
+ if(turn){
+  const who=turn.actor||'';h.append(el('span','chip '+(who||'none'),who?uname(who):'未確認身分'),' ');
+  const src={typed_speaker:'（按鍵／打字指定）',speaker:'（聲紋）',manual_override:'（身分欄固定）',manual:''}[turn.identity_source]||'';
+  h.append('「'+turn.user+'」',el('span','g',' '+src));
+ }else h.textContent='—';
+ const r=$('reply');
+ if(S.busy)r.textContent='⏳ '+(S.phase||'處理中')+(turn&&turn.content?'：'+turn.content:'');
+ else if(turn&&turn.error)r.textContent='⚠ '+turn.error;
+ else r.textContent=(turn&&(turn.final||turn.content))||'—';
+ const ann=(S.announcements||[]).slice(-1)[0];
+ if(ann&&(!turn||ann.timestamp>turn.timestamp))r.textContent='📣 '+ann.text;
+ const a=S.arm||{};armState=a.state||'';
+ const where=a.simulated?'3D 模擬':'真實手臂';
+ $('arm').textContent=!S.arm_enabled?'未啟用':!a.online?'離線':`${where} · ${a.state||'?'}${a.held_object?' · 夾著 '+a.held_object:''}${a.error?' · '+a.error:''}`;
+ const pend=((S.coordinator||{}).requests||[]).filter(q=>q.state==='pending');
+ channel=((S.coordinator||{}).notifier||{}).channel||'mock';
+ const p=$('pending');p.classList.toggle('has',pend.length>0);
+ p.textContent=pend.length?pend.map(q=>`${uname(q.requester)} 想借 ${uname(q.owner)} 的${(q.object_names||[]).join('、')}（${NOTIFY_LABEL[q.channel]||q.channel}）`).join('；'):'無';
+ const last=((S.coordinator||{}).requests||[]).filter(q=>q.decision_channel==='operator').slice(-1)[0];
+ if(last&&!pend.length)p.textContent=`無（最近一筆由操作員手動覆寫：${last.state==='approved'?'同意':'拒絕'}）`;
+ // lights
+ const k=S.keys;
+ if(k==null)setLight('lGemini','warn','不是 Gemini 模式');
+ else if(!k.usable)setLight('lGemini','bad','沒有可用的 Gemini 金鑰（額度用完？）：只剩固定說法的指令能用');
+ else if(/local-rules/.test(S.backend||''))setLight('lGemini','warn','暫時改用本地規則（網路或 Gemini 失敗）');
+ else setLight('lGemini','ok',`Gemini 可用金鑰 ${k.usable}/${k.total}`);
+ if(channel!=='discord')setLight('lDiscord','warn','沒有接 Discord：借用請求用畫面上的模擬訊息');
+ else if(discord&&(discord.last_error||(discord.check&&discord.check.ok===false)))setLight('lDiscord','bad','Discord 異常：'+(discord.last_error||JSON.stringify(discord.check)));
+ else setLight('lDiscord','ok','Discord 已連線');
+ if(!S.arm_enabled||!a.online)setLight('lArm','bad','手臂離線或未啟用');
+ else if(a.state==='FAULT'||a.error)setLight('lArm','bad','手臂錯誤：'+(a.error||a.state));
+ else setLight('lArm',a.simulated?'warn':'ok',a.simulated?'3D 模擬手臂（沒有接真實手臂）':'真實手臂已連線');
+ render();
+}
+
+/* ---------- actions ---------- */
+function markSent(c,ok=true){if(c.pos!=null&&c.index){ui.sent[c.pos]=ok;ui.cur=Math.min(c.pos+1,FLAT.length-1)}lastCue=c;save();render()}
+function pendingFor(c){
+ const pend=((S&&S.coordinator||{}).requests||[]).filter(q=>q.state==='pending');
+ const hit=pend.filter(q=>!c||!c.object||(q.object_ids||[]).includes(c.object));
+ return hit.length===1?hit[0]:(pend.length===1?pend[0]:null);
+}
+/* 3D version of the vision act: the twin renders its own desk, so the new object is put there from here.
+   The server does nothing unless Jarvis uses that very twin; with the real arm the real desk is used. */
+const dropped={};   // label -> time it was put on the twin desk (cleared by Z Z)
+async function twinDrop(label,onlyIfMissing,explicit){
+ let r;try{r=await api('/api/demo/twin-drop',{drop:label,only_if_missing:!!onlyIfMissing})}
+ catch(e){r={ok:false,dropped:false,reason:'error',message:'3D 桌面放不上去：'+e.message}}
+ if(r.dropped){dropped[label]=new Date().toLocaleTimeString('zh-TW',{hour12:false});banner('✅ '+r.message+'（/stage 的 3D 桌上看得到）','ok',8000);render()}
+ else if(r.reason==='already'){dropped[label]=dropped[label]||'已在桌上';render();if(explicit)banner('ℹ '+r.message,'info',6000)}
+ else if(r.reason==='real_arm'){if(explicit)banner('ℹ '+r.message,'info',8000)}
+ else banner('⚠ '+r.message,'bad',9000);
+ return r;
+}
+const scattered={};   // object id -> time it was moved onto the twin desk (cleared by Z Z)
+async function twinScatter(ids,explicit){
+ let r;try{r=await api('/api/demo/twin-scatter',{scatter:ids})}
+ catch(e){r={ok:false,moved:[],reason:'error',message:'3D 桌面移不過去：'+e.message}}
+ const t=new Date().toLocaleTimeString('zh-TW',{hour12:false});
+ (r.moved||[]).concat(r.already||[]).forEach(o=>{scattered[o]=scattered[o]||t});
+ if((r.moved||[]).length){banner('✅ '+r.message+'（/stage 的 3D 桌上看得到）','ok',8000)}
+ else if(r.reason==='already'){if(explicit)banner('ℹ '+r.message,'info',6000)}
+ else if(r.reason==='real_arm'){if(explicit)banner('ℹ '+r.message,'info',8000)}
+ else banner('⚠ '+r.message,'bad',9000);
+ render();return r;
+}
+async function sendSay(c){
+ if(c.scatter){const r=await twinScatter(c.scatter,false);if(!r.ok)return banner('⚠ '+r.message+'：這句沒有送出。修好後再按一次，或按 ↓ 跳過','bad',9000)}
+ if(c.drop){const r=await twinDrop(c.drop,true);if(!r.ok)return banner('⚠ '+r.message+'：這句沒有送出。修好後再按一次，或按 ↓ 跳過','bad',9000)}
+ await ensureSession();
+ try{
+  await api('/api/chat',{session_id:sid,text:c.say,think:false,speaker:c.speaker,location:'',speak:!!(ui.speak&&serverSpeech)});
+  if(ui.speak&&serverSpeech)speechArmedFor=sid;
+  banner(`已送出：${uname(c.speaker)}「${c.say}」`,'ok',2500);markSent(c);
+ }catch(e){
+  if(/上一輪/.test(e.message))banner('Jarvis 還在處理上一句：等它說完再按（沒有送出）','warn');
+  else if(/語音對話進行中/.test(e.message)){armed={k:'#voice:'+(c.pos!=null?c.pos:c.key),t:Date.now()};banner(`語音模式開著，這句沒有送出。2 秒內再按一次 ${c.key} = 麥克風靜音並送出`,'warn',2500)}
+  else banner('送出失敗：'+e.message,'bad',8000);
+ }
+}
+async function ownerReply(c){
+ const q=pendingFor(c);
+ if(!q){banner('現在沒有對應的借用請求可以回覆（Jarvis 還沒傳訊息？）。沒有送出。','warn',6000);return}
+ if(channel==='discord'){banner(`等${uname(c.speaker)}在手機上按 ${c.decision==='approve'?'✅':'❌'}。Discord 沒反應：按 ${FALLBACKS[0]?FALLBACKS[0].key+'（當面同意）或 ':''}兩下 ${c.decision==='approve'?'A':'D'}（手動覆寫）`,'info',9000);markSent(c);return}
+ try{await api('/api/coordinator/reply',{request_id:q.id,decision:c.decision,text:''});banner(`已代送模擬訊息回覆：${c.decision==='approve'?'✅ 同意':'❌ 拒絕'}`,'ok');markSent(c)}
+ catch(e){banner('回覆失敗：'+e.message,'bad',8000)}
+}
+async function armControl(command,c){
+ try{await ensureSession();await api('/api/arm-control',{session_id:sid,command});
+  banner({stop:'⏸ 已暫停手臂',resume:'▶ 手臂繼續',abort:'↩ 已放棄，手臂把東西放回去'}[command],'ok');if(c)markSent(c)}
+ catch(e){banner('手臂指令失敗：'+e.message,'bad',8000)}
+}
+async function fire(c){
+ if(!CUES||!CUES.ok){banner('提示詞檔案有錯，先修正再用（見上方紅框）','bad');return}
+ if(c.type==='say')return sendSay(c);
+ if(c.type==='twin_drop')return twinDrop(c.drop,true,true);
+ if(c.type==='twin_scatter')return twinScatter(c.scatter,true);   // pressing P twice never puts a second one
+ await armSpeech();
+ if(c.type==='owner_reply')return ownerReply(c);
+ if(c.type==='arm')return armControl(c.command,c);
+ if(c.type==='presence'){
+  try{await api('/api/coordinator/presence',{user_id:c.speaker,away:c.away});banner(`${uname(c.speaker)} 已設為${c.away?'不在現場':'在現場'}`,'ok');markSent(c)}
+  catch(e){banner('設定在場狀態失敗：'+e.message,'bad',8000)}
+ }
+}
+async function override(decision){
+ const q=pendingFor(FLAT[ui.cur]);
+ if(!q){banner('沒有待回覆的借用請求，手動覆寫沒有執行','warn');return}
+ await armSpeech();
+ try{await api('/api/coordinator/override',{request_id:q.id,decision,confirm:true});
+  banner(`⚠ 手動覆寫：已代${uname(q.owner)}記錄「${decision==='approve'?'同意':'拒絕'}」（紀錄上標示為操作員）`,'warn',9000)}
+ catch(e){banner('手動覆寫失敗：'+e.message,'bad',8000)}
+}
+async function waitVoice(test){
+ for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,250));await poll();if(test())return true}
+ return test();
+}
+async function voiceStop(){
+ const vs=S&&S.voice_session_id||sid;
+ await api('/api/voice',{session_id:vs,action:'stop'});
+ return waitVoice(()=>!voiceActive);
+}
+async function voiceKeys(){
+ // Line key pressed twice in voice mode: mute (model stays loaded); old server without mute: stop.
+ const vs=S&&S.voice_session_id||sid;
+ try{await api('/api/voice',{session_id:vs,action:'mute'});return waitVoice(()=>!voiceActive||voiceMuted)}
+ catch(e){if(/action|未知|不支援/.test(e.message))return voiceStop();throw e}
+}
+async function toggleVoice(){
+ try{
+  const vs=S&&S.voice_session_id||sid;
+  if(voiceActive&&!voiceMuted){
+   banner('麥克風靜音中…','info');
+   try{await api('/api/voice',{session_id:vs,action:'mute'});await waitVoice(()=>voiceMuted);
+    banner('⌨ 按鍵模式：麥克風已靜音（語音模型保持載入，再按 V 約 0.1 秒回到語音模式）','ok',6000)}
+   catch(e){banner('靜音失敗（'+e.message+'），改用停止語音…','warn');await voiceStop();banner('⌨ 已停止語音，切到按鍵模式','ok')}
+  }else if(voiceMuted){
+   await api('/api/voice',{session_id:vs,action:'unmute'});await waitVoice(()=>!voiceMuted);
+   banner('🎤 語音模式：麥克風恢復，等「Jarvis」（按台詞鍵要按兩下，會先靜音）','ok',6000);
+  }else{
+   await ensureSession();
+   await api('/api/voice',{session_id:sid,action:'start',think:false,wake_threshold:0.25,wake_name:'Jarvis',
+     microphone:localStorage.getItem('jarvis-microphone')||'',always_listen:false});
+   banner('🎤 語音尚未開啟 → 啟動中（模型載入約 15 秒）。之後 V 只是靜音／取消靜音，不會再重新載入','ok',7000);
+  }
+ }catch(e){banner('切換語音失敗：'+e.message,'bad',8000)}
+ poll();
+}
+async function switchVoice(){
+ // Fallback when the online voice sounds wrong or keeps switching: the offline Windows voice needs no network.
+ try{
+  const t=await api('/api/tts');const toWin=(t.settings||{}).engine!=='windows';
+  await api('/api/tts',{action:'save',settings:{engine:toWin?'windows':'edge'}});
+  banner(toWin?'🔈 已改用 Windows 男聲 Zhiwei（不需要網路）；再按兩下 M 換回線上曉臻':'🔈 已換回線上曉臻（Windows 雅婷備用）','ok',7000);
+ }catch(e){banner('切換聲音失敗：'+e.message,'bad',8000)}
+}
+async function resetBench(){
+ if(voiceActive){
+  banner('重設會清空對話：先停止語音（之後按 V 重新啟動，載入約 15 秒）…','info',0);
+  try{if(!await voiceStop()){banner('語音沒有停下來，重設沒有執行','bad');return}}catch(e){banner('停止語音失敗：'+e.message,'bad');return}
+ }
+ try{await api('/api/demo/reset',{confirm:true})}catch(e){banner('重設失敗：'+e.message,'bad',8000);return}
+ banner('↺ 工作台重設中（約 10–60 秒；手臂要先停好）…','info',0);
+ for(let i=0;i<240;i++){
+  await new Promise(r=>setTimeout(r,1000));
+  let st;try{st=await api('/api/demo/reset')}catch(_){continue}
+  if(st.state==='done'){
+   if(st.ok){ui.cur=0;ui.sent={};for(const k in dropped)delete dropped[k];for(const k in scattered)delete scattered[k];save();sid='';localStorage.removeItem(SESSION_KEY);banner('✅ 已重設成初始擺放，提示從第 1 句開始','ok',6000)}
+   else banner('重設失敗：'+st.output,'bad',0);
+   render();return;
+  }
+ }
+ banner('重設超過 4 分鐘沒有回報，請看終端機','bad',0);
+}
+
+/* ---------- keyboard focus ---------- */
+// One laptop + projector: the deck and /stage live in another browser window. A key typed while that window
+// has focus would advance slides instead of sending a line (and the other way round), so say loudly where
+// the keyboard is. The page cannot take focus back by itself; a click on this page (header) does.
+function paintFocus(){
+ const on=document.hasFocus(),b=$('focusBar');
+ b.className=on?'':'off';
+ b.textContent=on?'⌨ 鍵盤在這頁（/cue）':'⚠ 鍵盤不在 /cue：按台詞鍵前，先用滑鼠點一下這一條';
+}
+addEventListener('focus',paintFocus);addEventListener('blur',paintFocus);setInterval(paintFocus,400);
+$('focusBar').onclick=()=>{window.focus();paintFocus()};
+
+/* ---------- keyboard ---------- */
+// One rule for Enter/→ and each line's own key: in voice mode (microphone live) the first press only warns,
+// a second press within 2 s mutes the microphone and then sends, so a spoken line and a key press can never
+// both create a turn. Pressing Enter then the line's key (or the other way round) counts as the second press.
+async function lineKey(c,label){
+ const tag='#voice:'+(c.pos!=null?c.pos:c.key);
+ if(armed.k===tag&&Date.now()-armed.t<2000){armed={k:'',t:0};banner('麥克風靜音，然後送出…','info');try{if(await voiceKeys())return fire(c)}catch(_){ }return banner('麥克風沒有靜音，這句沒有送出','bad')}
+ if(voiceActive&&!voiceMuted&&c.type==='say'){armed={k:tag,t:Date.now()};return banner(`語音模式開著，這句沒有送出。2 秒內再按一次 ${label} = 麥克風靜音並送出`,'warn',2500)}
+ return fire(c);
+}
+let armed={k:'',t:0};
+function twice(k,label){
+ const now=Date.now();
+ if(armed.k===k&&now-armed.t<2000){armed={k:'',t:0};return true}
+ armed={k,t:now};banner(`再按一次 ${k} 確認：${label}（2 秒內）`,'warn',2000);return false;
+}
+const typing=t=>t&&(t.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(t.tagName));
+document.addEventListener('keydown',async e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.repeat)return;
+ if(e.key==='Escape'){e.preventDefault();return armControl('stop')}       // works everywhere, like /demo
+ if(typing(e.target))return;
+ const key=e.key.length===1?e.key.toUpperCase():e.key;
+ const handled=()=>e.preventDefault();
+ if(key===' '){handled();   // like /demo's 🎤 直接說: start listening now, no wake word
+  const ph=(S&&S.voice&&S.voice.phase)||'';
+  if(voiceActive&&!voiceMuted&&['waiting_wake','speaking_final'].includes(ph)){
+   try{await api('/api/voice',{session_id:S.voice_session_id||sid,action:'wake'});banner('🎤 直接說：現在開始聽（不用說 Jarvis）','ok',2500)}catch(e2){banner('直接說失敗：'+e2.message,'bad')}}
+  else banner(voiceActive&&!voiceMuted?'Jarvis 正在聽或在說話，等一下再按空白鍵':'空白鍵＝直接說，只在語音模式用（這是 /cue，不是簡報）','warn',3500);
+  return}
+ if(['PageDown','PageUp','Backspace','Home','End'].includes(key)){handled();
+  return banner('這是 /cue，不是簡報：要翻簡報，先切到投影那個視窗（見 ONSITE_SETUP.md「投影和鍵盤」那一節）','warn',5000)}
+ if(key==='Enter'||key==='ArrowRight'){handled();const c=FLAT[ui.cur];if(!c)return;
+  if(c.pos===FLAT.length-1&&ui.sent[c.pos])return banner('最後一句已經送過了（要重送按 L；重來按兩下 Z）','warn');
+  return lineKey(c,key==='Enter'?'Enter':'→')}
+ if(key==='ArrowDown'){handled();ui.cur=Math.min(ui.cur+1,FLAT.length-1);save();render();return}
+ if(key==='ArrowUp'){handled();ui.cur=Math.max(ui.cur-1,0);save();render();return}
+ if(key==='C'){handled();return armControl('resume')}
+ if(key==='X'){handled();if(twice('X','放棄並把東西放回去'))armControl('abort');return}
+ if(key==='Z'){handled();if(twice('Z','工作台重設成初始擺放（會清空對話）'))resetBench();return}
+ if(key==='A'){handled();if(twice('A','手動覆寫「同意」（只在 Discord 失靈時用）'))override('approve');return}
+ if(key==='D'){handled();if(twice('D','手動覆寫「拒絕」（只在 Discord 失靈時用）'))override('deny');return}
+ if(key==='V'){handled();return toggleVoice()}
+ if(key==='S'){handled();ui.speak=!ui.speak;save();paint();return}
+ if(key==='M'){handled();if(twice('M','切換 Jarvis 的聲音（線上曉臻 ↔ Windows 男聲 Zhiwei）'))switchVoice();return}
+ if(key==='O'){handled();ui.off=!ui.off;ui.set=[ui.cut,ui.off?'offline':''].filter(Boolean).join('_');save();await loadCues();banner(ui.off?'📴 已切到離線版台詞：說法固定，不需要 Gemini（位置跟著目前這一句）':'已切回正常版台詞','info',5000);return}
+ if(key==='L'){handled();if(!lastCue)return banner('還沒有送過任何一句','warn');if(lastCue.type!=='say')return banner('上一個動作不是台詞，不重送','warn');return sendSay(lastCue)}
+ const c=BYKEY[key];
+ if(c){handled();
+  return lineKey(c,key);
+ }
+});
+window.addEventListener('focus',loadCues);
+
+$('wired').innerHTML='<b>朗讀：</b>按鍵送出的回覆由<b>機器人喇叭</b>念（和語音模式同一個聲音）；Esc／兩下 X 會一起切斷正在念的句子。'+
+ '開場後第一個動作如果不是台詞（手機回覆、覆寫、手臂），頁面會先讓 Jarvis 說一聲「收到。」，之後的通知才會念出來。S 關掉時只是回覆不念，通知照念。'+
+ '<br><b>V：</b>語音開著 → 麥克風靜音／取消靜音（不重新載入，約 0.1 秒）；語音從沒開過 → 啟動（載入約 15 秒）。'+
+ '<br><b>備援：</b>伺服器沒有朗讀功能或喇叭念失敗時，改由這個分頁念（第一次要先在頁面點一下）。';
+loadCues();follow().then(()=>sid?null:ensureSession()).catch(()=>{}).then(poll);pollDiscord();setInterval(poll,800);setInterval(pollDiscord,20000);
+
+/* Cut switch: two clicks within 2 s (a mis-click never changes the script); back to line 1. */
+{let armed=0;$('cutBadge').addEventListener('click',async()=>{
+ if(Date.now()-armed>2000){armed=Date.now();return banner(ui.cut?'再點一下＝切回 14 句版（從第 1 句開始）':'再點一下＝切到展示版台詞（從第 1 句開始）','info',2500)}
+ armed=0;ui.cut=ui.cut?'':'showcase';ui.set=[ui.cut,ui.off?'offline':''].filter(Boolean).join('_');ui.cur=0;ui.sent={};save();await loadCues();
+ banner(ui.cut?'🎭 已切到展示版台詞（config/demo_cues_showcase'+(ui.off?'_offline':'')+'.json）':'已切回 14 句版台詞','info',6000)})}
+</script>
+</body>
+</html>

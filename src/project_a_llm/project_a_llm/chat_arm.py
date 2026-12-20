@@ -69,6 +69,9 @@ class ChatArm:
                         physical_completion=bool(data.get("physical_completion", False)),
                         terminal=True,
                     )
+                    for key in ("look", "perception"):  # look command: what each area holds
+                        if data.get(key) is not None:
+                            item["result"][key] = data[key]
                 self.condition.notify_all()
 
     def on_result(self, msg):
@@ -179,6 +182,20 @@ class ChatArm:
         receipt["photo_event"] = next((e for e in seen if e.get("event") == "photo_captured"), None)
         return receipt
 
+    def look(self, actor, turn_id, emit, location="ALL", hints=None):
+        """`look` (perception level areas): the arm photographs areas and reports detections per area.
+
+        Returns the execute() receipt; ``receipt["look"]`` is the arm's {"areas": {name: {"occupied",
+        "detections": [...]}}, "unassigned": [...]} when it supports the command (else rejected).
+        """
+        task = {"command": "look", "location": location}
+        if hints:
+            task["hints"] = hints
+        receipt = self.execute([task], actor, turn_id, emit)
+        last = (receipt.get("receipts") or [{}])[-1]
+        receipt["look"] = last.get("look")
+        return receipt
+
     def execute(self, tasks, actor, turn_id, emit, *, store_request=None):
         receipts = []
         deadline = time.monotonic() + 300
@@ -193,6 +210,10 @@ class ChatArm:
                     dispatch_items.append({"command": "home"})
                 elif cmd_type == "photo":
                     dispatch_items.append({"command": "photo", "location": t.get("location") or "Workbrench"})
+                elif cmd_type == "look":
+                    dispatch_items.append({"command": "look", "location": t.get("location") or "ALL"})
+                    if t.get("hints"):
+                        dispatch_items[-1]["hints"] = t["hints"]
                 elif cmd_type == "pick":
                     dispatch_items.append({
                         "command": "pick",
@@ -249,6 +270,8 @@ class ChatArm:
                     request[k] = spec[k]
             elif cmd_name == "photo":
                 request["location"] = spec.get("location") or "Workbrench"
+            elif cmd_name == "look":
+                request["location"] = spec.get("location") or "ALL"
             if spec.get("hints") and cmd_name in ("pick", "place", "handover", "store") and send_hints():
                 request["hints"] = spec["hints"]
 
@@ -291,7 +314,7 @@ class ChatArm:
                     boot=state["boot_id"],
                     events=[],
                     result=None,
-                    direct_event_completion=(cmd_name in ("home", "photo")),
+                    direct_event_completion=(cmd_name in ("home", "photo", "look")),
                 )
                 self.pending[rid] = item
 

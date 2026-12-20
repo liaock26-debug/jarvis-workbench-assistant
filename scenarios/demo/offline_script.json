@@ -1,0 +1,195 @@
+{
+  "name": "demo_offline_script",
+  "description": "離線版台詞 config/demo_cues_offline.json（含第 6 句：說出名字的本地登記，0 次 Gemini）的重播：不需要 Gemini；遠端回覆用 mock；「停／繼續」測不到",
+  "requires_llm": false,
+  "steps": [
+    {
+      "say": "我的筆在哪裡",
+      "speaker": "U_A",
+      "expect": {
+        "reply": "A1"
+      }
+    },
+    {
+      "say": "我的立可帶在哪裡",
+      "speaker": "U_B",
+      "expect": {
+        "reply": "B1"
+      }
+    },
+    {
+      "say": "把我的筆拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "P01": {
+            "location": "Workbrench"
+          },
+          "CT01": {
+            "location": "B1"
+          }
+        }
+      }
+    },
+    {
+      "say": "把立可帶拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "voice"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          }
+        }
+      }
+    },
+    {
+      "say": "可以",
+      "speaker": "U_B",
+      "expect": {
+        "objects": {
+          "CT01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    },
+    {
+      "desk": {
+        "drop": "剪刀"
+      }
+    },
+    {
+      "say": "把桌上的新東西登記起來，它叫剪刀",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {
+        "reply": "剪刀.*登記成你的.*A2",
+        "events": [
+          {
+            "kind": "vision_result",
+            "gemini_calls": 0
+          },
+          "object_registered"
+        ],
+        "objects": {
+          "N01": {
+            "name": "剪刀",
+            "owner": "U_A",
+            "location": "Workbrench",
+            "home_location": "A2"
+          }
+        }
+      }
+    },
+    {
+      "say": "清理桌面",
+      "speaker": "U_A",
+      "expect": {
+        "settle": 60,
+        "objects": {
+          "P01": {
+            "location": "A1"
+          },
+          "CT01": {
+            "location": "Workbrench"
+          },
+          "N01": {
+            "location": "A2"
+          }
+        },
+        "reply_not": "立可帶放回"
+      }
+    },
+    {
+      "presence": {
+        "user_id": "U_B",
+        "away": true
+      }
+    },
+    {
+      "say": "把筆芯盒拿到桌面",
+      "speaker": "U_A",
+      "expect": {
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "mock"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "LEAD01": {
+            "location": "B2"
+          }
+        }
+      }
+    },
+    {
+      "coordinator_reply": "approve",
+      "match": {
+        "object_ids": [
+          "LEAD01"
+        ]
+      },
+      "wait": {
+        "event": {
+          "kind": "announcement",
+          "text": "re:拿好了"
+        },
+        "timeout": 60
+      },
+      "expect": {
+        "objects": {
+          "LEAD01": {
+            "location": "Workbrench"
+          }
+        }
+      }
+    },
+    {
+      "presence": {
+        "user_id": "U_B",
+        "away": false
+      }
+    },
+    {
+      "say": "桌面上有什麼",
+      "speaker": "U_A",
+      "expect": {
+        "reply": "立可帶",
+        "reply_not": "沒有東西",
+        "objects": {
+          "P01": {
+            "location": "A1"
+          },
+          "CT01": {
+            "location": "Workbrench"
+          },
+          "LEAD01": {
+            "location": "Workbrench"
+          },
+          "E01": {
+            "location": "A4"
+          },
+          "N01": {
+            "location": "A2"
+          }
+        }
+      }
+    }
+  ]
+}

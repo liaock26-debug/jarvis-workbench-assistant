@@ -93,11 +93,19 @@ def test_object_not_found_returns_idle_while_hardware_faults_latch(sim):
     assert engine.events[-1]["error"]["code"] == "OBJECT_NOT_FOUND"
     assert engine.objects["P01"] == "UNKNOWN"
 
+    # A missed grasp is camera-checked and safe (like the real arm): IDLE, item still at its source.
+    engine.reset_world()
+    engine.configure(dict(fault="grasp_failed"))
+    engine.submit(request(clock, rid="missed-grasp"))
+    advance(engine, clock)
+    assert engine.mode == "IDLE"
+    assert engine.events[-1]["error"]["code"] == "GRASP_FAILED"
+    assert engine.objects["P01"] == "A1" and engine.held_object is None
+
     # Restore demo world and test latching hardware faults
     engine.reset_world()
     for idx, (fault, code, location) in enumerate([
         ("camera_timeout", "CAMERA_TIMEOUT", "A1"),
-        ("grasp_failed", "GRASP_FAILED", "A1"),
         ("place_verification_failed", "PLACE_VERIFICATION_FAILED", "Workbrench"),
         ("singularity", "SINGULARITY", "A1"),
         ("control_deviation", "CONTROL_DEVIATION", "A1"),

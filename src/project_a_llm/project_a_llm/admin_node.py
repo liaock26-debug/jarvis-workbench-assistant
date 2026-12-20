@@ -764,8 +764,13 @@ class Console(Node):
             area = direction.get("work_area", "")
             if area == "C":
                 area = "A"
+            stamp, sent = data.get("timestamp"), payload.get("emitted_at")
+            if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (stamp, sent)):
+                stamp = time.time() - max(0.0, min(30.0, sent - stamp))  # Windows clock -> this clock, age kept
+            elif isinstance(stamp, (int, float)):
+                stamp = time.time()  # no send time: treat as just observed rather than mix clocks
             self.voice_live_features = dict(
-                timestamp=data.get("timestamp"),
+                timestamp=stamp,
                 direction=dict(
                     status=direction.get("status"),
                     azimuth_deg=direction.get("azimuth_deg"),
@@ -878,12 +883,8 @@ class Console(Node):
                     self.voice_live_seen = 0.0
                 if key == "arm_lan":
                     lan_exe = Path(get_package_prefix("project_a_arm_node")) / "lib/project_a_arm_node/lan_client"
-                    args = [
-                        str(lan_exe),
-                        "--ros-args",
-                        "-p", f"remote_url:={self.arm_bridge['remote_url']}",
-                        "-p", f"auth_token:={self.arm_bridge['auth_token']}",
-                    ]
+                    args = [str(lan_exe)] + lan_client_ros_args(
+                        self.arm_bridge["remote_url"], self.arm_bridge["auth_token"])
                     self.arm_bridge["active_url"] = self.arm_bridge["remote_url"]
                     self.arm_bridge["active_token"] = self.arm_bridge["auth_token"]
                     self.arm_bridge["backend"] = "lan"
@@ -1040,6 +1041,14 @@ class Console(Node):
                 subprocess.run(cmd + [str(wav)], check=True, timeout=60)
             return self.tts_status()
         raise ValueError("未知 TTS 操作")
+
+
+def lan_client_ros_args(remote_url, auth_token):
+    """ROS args for lan_client; an empty token is left out because `-p auth_token:=` makes rcl refuse to start."""
+    args = ["--ros-args", "-p", f"remote_url:={remote_url}"]
+    if str(auth_token or "").strip():
+        args += ["-p", f"auth_token:={str(auth_token).strip()}"]
+    return args
 
 
 def serve(node):

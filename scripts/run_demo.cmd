@@ -7,6 +7,7 @@ rem   run_demo.cmd stop       停止示範
 rem   run_demo.cmd status     顯示狀態與網址
 rem   run_demo.cmd reset      資料庫、3D 世界、協調紀錄重設為初始值
 rem   run_demo.cmd test       執行情境回歸測試（scenarios\*.json）
+rem   run_demo.cmd check      場地檢查（約 1 分鐘，只讀不改狀態）：每項 PASS/WARN/FAIL 與修正方法
 rem   run_demo.cmd voiceprint 前景啟動「真實聲紋模式」（雙麥克風聲紋節點 + Jarvis 依聲紋決定使用者）並開啟瀏覽器
 rem   run_demo.cmd start --voiceprint   背景啟動真實聲紋模式；stop / status 同上
 rem   run_demo.cmd camera 照片.png      前景啟動並讓 3D 手臂「拍照」時使用這張照片（可再加 --voiceprint）

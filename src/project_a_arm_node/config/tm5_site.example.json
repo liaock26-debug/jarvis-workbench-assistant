@@ -1,0 +1,267 @@
+{
+ "_comment": "Example / test config for the real TM5 (see docs/ARM_BRINGUP.md). Every pose is [X,Y,Z,Rx,Ry,Rz] in mm/deg in the ROBOT BASE frame, recorded with arm_teach from the live robot. Values marked PLACEHOLDER are NOT measured. For the lab tomorrow start from tm5_site.lab.json instead (nothing taught yet).",
+ "schema": "project_a_tm5_config/1",
+ "operator_verified": false,
+ "robot_ip": "192.168.50.108",
+ "_robot_ip_note": "Classroom controller IP found in the teammate's config (unverified for demo day).",
+ "driver": {
+  "interface": "send_script",
+  "send_script": "/send_script",
+  "set_io": "/set_io",
+  "feedback": "/feedback_states",
+  "set_positions": "/set_positions",
+  "set_event": "/set_event",
+  "service_timeout_sec": 5.0,
+  "feedback_stale_sec": 2.0,
+  "stop_level": -1,
+  "_note": "send_script + PTP(\"CPP\",..) is what hw3_team16 ran on the lab PC; set_positions is an unproven alternative."
+ },
+ "frame": "robot_base",
+ "units": "mm_deg",
+ "workspace_limits_mm": {
+  "x": [
+   100,
+   700
+  ],
+  "y": [
+   -500,
+   500
+  ],
+  "z": [
+   60,
+   450
+  ]
+ },
+ "transit_z_mm": 288,
+ "approach_height_mm": 80,
+ "place_release_offset_mm": 3,
+ "home": [
+  406,
+  -164,
+  288,
+  180,
+  0,
+  90
+ ],
+ "_home_note": "Classroom home from the teammate's arm_vision.local.json (unverified for demo day).",
+ "photo_pose": null,
+ "locations": {
+  "A1": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    233,
+    240,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "A2": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    293,
+    240,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "A3": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    233,
+    300,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "A4": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    293,
+    300,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "B1": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    133,
+    240,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "B2": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    173,
+    240,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "B3": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    133,
+    300,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "B4": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "pose": [
+    173,
+    300,
+    158,
+    180,
+    0,
+    90
+   ]
+  },
+  "Workbrench": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "spots": [
+    [
+     450,
+     60,
+     170,
+     180,
+     0,
+     90
+    ],
+    [
+     450,
+     120,
+     170,
+     180,
+     0,
+     90
+    ],
+    [
+     510,
+     60,
+     170,
+     180,
+     0,
+     90
+    ],
+    [
+     510,
+     120,
+     170,
+     180,
+     0,
+     90
+    ]
+   ]
+  },
+  "Place_L": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "spots": [
+    [
+     332,
+     -300,
+     170,
+     180,
+     0,
+     90
+    ]
+   ]
+  },
+  "Place_R": {
+   "_status": "PLACEHOLDER - replace with the pendant reading (mm/deg, Base=RobotBase, gripper TCP)",
+   "spots": [
+    [
+     520,
+     -300,
+     170,
+     180,
+     0,
+     90
+    ]
+   ]
+  }
+ },
+ "gripper": {
+  "module": "end_effector",
+  "pin": 0,
+  "close_state": 1,
+  "close_wait_sec": 1.0,
+  "open_wait_sec": 1.0,
+  "check_output_feedback": false,
+  "grasp_sensor": {
+   "module": "end_effector",
+   "pin": 2,
+   "active": 1
+  },
+  "_note": "Gripper confirmed by the user to be the hw3_team16 one (EE DO0, 1 = close). The grasp sensor (EE DI2) is unverified: switch use_grasp_sensor on only after arm_check shows it works.",
+  "use_grasp_sensor": false
+ },
+ "motion": {
+  "transit_type": "PTP_T",
+  "vertical_type": "PTP_T",
+  "ptp_speed_percent": 10,
+  "line_speed_mps": 0.03,
+  "first_run": true,
+  "first_run_ptp_percent": 5,
+  "first_run_line_mps": 0.01,
+  "acc_time_sec": 0.2,
+  "blend_percent": 0,
+  "move_timeout_sec": 120,
+  "settle_sec": 0.4,
+  "still_mm": 0.5,
+  "pose_tolerance_mm": 6,
+  "check_orientation": false,
+  "pose_tolerance_deg": 5,
+  "pause_method": "stop_and_reissue",
+  "_note": "hw3_team16 moved with PTP 10 % / 200 ms (demo speed) and 5 % for calibration (first-run speed)."
+ },
+ "safety": {
+  "require_operator_arm": true,
+  "require_home_at_start": true,
+  "require_project_run": false,
+  "max_pose_jump_mm": 900
+ },
+ "photo": {
+  "enabled": false,
+  "method": "vision_job",
+  "vision_job": "job1",
+  "image_topic": "/techman_image",
+  "image_timeout_sec": 12,
+  "inbox_url": null,
+  "save_dir": "~/project_a_photos",
+  "trigger": null,
+  "capture_wait_sec": 1.0
+ },
+ "vision_hints": {
+  "enabled": false,
+  "desk_z_mm": null,
+  "default_rx_ry": [
+   180,
+   0
+  ]
+ },
+ "state_file": "~/.project_a_tm5_state.json",
+ "grasp_z_offset_mm": 0,
+ "interpolate": [],
+ "_interpolate_help": "e.g. [[\"A1\",\"A4\"],[\"B1\",\"B4\"]]: teach only the two end slots of a row, the ones between are computed; a taught slot always wins.",
+ "items": {
+  "_help": "per-item grasp height tweaks, e.g. \"E01\": {\"grasp_z_offset_mm\": 10, \"approach_height_mm\": 100}"
+ }
+}

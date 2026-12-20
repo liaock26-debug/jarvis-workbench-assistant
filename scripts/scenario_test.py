@@ -151,8 +151,9 @@ def reset(stack):
             raise Failure("chat node has no /api/reset (restart the stack to load the new chat_node.py)")
         return status == 200
     wait_until(chat_reset, 120, 1.0, "chat node idle for reset")
-    # 2) arm must be idle and empty-handed before the world can be reset.
+    # 2) arm must be idle and empty-handed before the world can be reset; no injected fault left over.
     wait_until(lambda: arm_idle(stack), 120, 1.0, "arm simulator idle")
+    stack.arm("POST", "/api/config", {"fault": "none"})
     # 3) database back to the pristine demo copy (state node republishes on data_version change).
     # Rows only, in place: the state node keeps its connection and its own tables (arm_receipts).
     def restore_db():
@@ -310,6 +311,18 @@ class Runner:
             time.sleep(float(step["sleep"]))
         elif "vision_fixture" in step:
             self.vision_fixture(step["vision_fixture"])
+        elif "desk" in step:
+            # Twin desk camera (arm_sim_node): {"drop": "剪刀"} / {"scatter": ["P01"]} / {"clear": true}
+            status, data = self.stack.arm("POST", "/api/desk", step["desk"])
+            if status != 200 or not (data or {}).get("ok", True):
+                raise Failure(f"/api/desk -> {status} {data}")
+            self.log(f"[twin desk] {describe(step['desk'])} -> {describe(data)[:120]}")
+        elif "arm_fault" in step:
+            # Failure injection for the next arm request: grasp_failed, object_not_found, ... or none.
+            status, data = self.stack.arm("POST", "/api/config", {"fault": step["arm_fault"]})
+            if status != 200:
+                raise Failure(f"/api/config -> {status} {data}")
+            self.log(f"[arm fault] {step['arm_fault']}")
         else:
             raise Failure("unknown step type: " + describe(step))
 

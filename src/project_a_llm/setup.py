@@ -12,7 +12,7 @@ setup(
         ('share/' + package_name, ['package.xml']),
     ],
     install_requires=['setuptools'],
-    package_data={package_name: ["console.html", "quick.html", "face.html", "chat.html", "arm_sim.html", "demo.html", "keys.html", "stage.html"]},
+    package_data={package_name: ["console.html", "quick.html", "face.html", "chat.html", "arm_sim.html", "demo.html", "keys.html", "stage.html", "cue.html"]},
     zip_safe=False,
     maintainer='root',
     maintainer_email='root@todo.todo',

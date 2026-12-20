@@ -9,6 +9,7 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
+        ("share/" + package_name + "/config", ["config/tm5_site.example.json", "config/tm5_site.lab.json"]),
     ],
     install_requires=["setuptools"],
     package_data={package_name: ["remote_panel.html"]},
@@ -26,6 +27,10 @@ setup(
             "remote_cli = project_a_arm_node.remote_cli:main",
             "local_panel = project_a_arm_node.local_panel:main",
             "team_mock = project_a_arm_node.team_mock:main",
+            "fake_tm_driver = project_a_arm_node.fake_tm_driver:main",
+            "arm_check = project_a_arm_node.arm_check:main",
+            "arm_teach = project_a_arm_node.arm_check:teach_main",
+            "arm_vision = project_a_arm_node.arm_vision:main",
         ],
     },
 )

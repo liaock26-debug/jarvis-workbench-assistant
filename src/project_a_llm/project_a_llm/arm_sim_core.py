@@ -25,7 +25,17 @@ LOCATIONS = DEFAULT_LOCATION_COORDS_M
 DEMO_WORLD = {oid: slot for oid, _, _, slot in DEMO_OBJECTS}
 HOME = [0.0, 0.28, 0.42]
 FAULTS = INJECTABLE_FAULTS
-NON_FAULT_CODES = frozenset({"OBJECT_NOT_FOUND", "WRONG_OBJECT_IN_SLOT"})
+# GRASP_FAILED: like the real arm (camera-checked, arm_safe), the twin stays IDLE so 「再試一次」 works.
+NON_FAULT_CODES = frozenset({"OBJECT_NOT_FOUND", "WRONG_OBJECT_IN_SLOT", "GRASP_FAILED"})
+# Camera-level outcomes reported with arm_safe (the real arm went home first): IDLE as well.
+SAFE_CODES = NON_FAULT_CODES | {"ITEM_LOST_IN_TRANSIT", "WORKTOP_FULL", "GRASP_REFUSED", "CAMERA_TIMEOUT",
+                                "PERCEPTION_NOT_READY"}
+# Same three camera levels as the real arm (tm5_driver / docs/ARM_BRINGUP.md 11.5) and the same failures,
+# injected with configure({"vision_fault": ...}) for the next task.
+PERCEPTION_LEVELS = ("off", "verify", "areas")
+VISION_FAULTS = ("none", "item_missing", "grasp_missed", "grasp_missed_once", "lost_in_transit", "area_full",
+                 "grasp_refused", "bad_photo")
+VIEW_AREAS = tuple(LOCATIONS)
 
 
 def finite(value, low, high, name):
@@ -40,8 +50,8 @@ def finite(value, low, high, name):
 
 
 def validate(data, control=False):
-    # The twin accepts the additive "photo" command and ignores optional "hints".
-    return validate_message(data, control=control, allow_photo=True)
+    # The twin accepts the additive "photo" and "look" commands; "hints" only name items for look.
+    return validate_message(data, control=control, allow_photo=True, allow_look=True)
 
 
 # Taught photo pose above the desk (eye-in-hand camera looking down at Workbrench).
@@ -73,7 +83,10 @@ class ArmSimulator:
         self.error = None
         self.plan = []
         self.step_index = 0
-        self.config = dict(vision_sec=1.5, motion_sec=1.8, gripper_sec=0.7, fault="none")
+        self.config = dict(vision_sec=1.5, motion_sec=1.8, gripper_sec=0.7, fault="none", perception="off",
+                           vision_fault="none")
+        self.report = None
+        self.look_result = None
         self.objects = DEMO_WORLD.copy()
         self.unknown_worktop_objects = []
         self.catalog = {
@@ -377,7 +390,7 @@ class ArmSimulator:
         for key in ("source_location", "target_location"):
             if key in data and data[key] not in LOCATIONS:
                 raise ProtocolError("UNKNOWN_LOCATION", data[key])
-        if cmd in ("pick", "handover", "store", "home", "photo") and self.held_object:
+        if cmd in ("pick", "handover", "store", "home", "photo", "look") and self.held_object:
             raise ProtocolError("GRIPPER_OCCUPIED", "Place held object before this command")
         if cmd == "place" and self.held_object != obj:
             raise ProtocolError("NOT_HOLDING_OBJECT", "Requested object is not held")
@@ -396,6 +409,11 @@ class ArmSimulator:
         self.started_at = self.clock()
         self.task_config = self.config.copy()
         self.config["fault"] = "none"
+        self.config["vision_fault"] = "none"
+        level = self.task_config["perception"]
+        self.report = {"level": level, "looks": 0, "verified": [],
+                       "skipped": ["camera_off"] if level == "off" else [], "detections_used": {}}
+        self.look_result = None
         self.plan = []
         v, m, g = (self.task_config[key] for key in ("vision_sec", "motion_sec", "gripper_sec"))
 
@@ -415,6 +433,11 @@ class ArmSimulator:
             self.plan.append(("SCANNING_WORKTOP", v + m * 0.4, self._above(WORKTOP), {}))
         if cmd == "home":
             self.plan.append(("HOMING", m * 1.5, HOME, {}))
+        if cmd == "look":
+            self.plan.extend([
+                ("LOOKING", m + v, PHOTO_POSE, {}),
+                ("RETURNING_HOME", m, HOME, {}),
+            ])
         if cmd == "photo":
             self.photo_job = None
             self.plan.extend([
@@ -439,10 +462,48 @@ class ArmSimulator:
             progress=round(self.step_index / max(1, len(self.plan)), 3),
         )
 
+    def _seen(self, what):
+        """A camera check at level verify/areas (counted like the real arm's looks)."""
+        self.report["looks"] += 1
+        self.report["verified"].append(what)
+
+    def _vfail(self, code, message, reason, obj=None, **details):
+        """Perception outcome: the real arm returns home first, so the twin does too (IDLE afterwards)."""
+        self.tcp = HOME.copy()
+        self.fail(code, message, reason=reason, arm_safe=True, object_id=obj, perception=copy.deepcopy(self.report),
+                  **details)
+
+    def _look_areas(self, data):
+        hints = data.get("hints") if isinstance(data.get("hints"), dict) else {}
+        where = data.get("location", "ALL")
+        areas = {}
+        for loc in (VIEW_AREAS if where in (None, "ALL") else (where,)):
+            rows = []
+            for oid, place in sorted(self.objects.items()):
+                if place != loc:
+                    continue
+                xyz = LOCATIONS[loc]
+                rows.append({"center_mm": [round(xyz[0] * 1000, 1), round(xyz[1] * 1000, 1)], "yaw_deg": 90.0,
+                             "length_mm": 40.0, "width_mm": 16.0, "signature": None, "signature_version": "twin",
+                             "confidence": 1.0, "object_id": oid if oid in hints else None,
+                             "match_distance": 0.0 if oid in hints else None})
+            if loc == WORKTOP:
+                rows += [{"center_mm": None, "object_id": None, "label": u.get("label"), "confidence": 1.0}
+                         for u in self.unknown_worktop_objects]
+            areas[loc] = {"occupied": bool(rows), "detections": rows}
+        return {"areas": areas, "unassigned": [], "looks": [{"name": "twin", "detections": sum(
+            len(a["detections"]) for a in areas.values()), "saved": None}]}
+
     def fail(self, code, message, **details):
         err = dict(code=code, message=message, **details)
         self.error = err
-        if code in NON_FAULT_CODES and self.held_object is None:
+        if code in ("ITEM_LOST_IN_TRANSIT",):
+            obj = details.get("object_id")
+            if obj:
+                self.objects[obj] = "UNKNOWN"
+            self.held_object = None
+            self.gripper = "OPEN"
+        if (code in NON_FAULT_CODES and self.held_object is None) or (code in SAFE_CODES and details.get("arm_safe")):
             obj = self.active.get("object_id") if self.active else None
             if code == "OBJECT_NOT_FOUND" and obj and self.objects.get(obj) == self.active.get("source_location"):
                 self.objects[obj] = "UNKNOWN"
@@ -481,6 +542,22 @@ class ArmSimulator:
         obj = step_ctx.get("object_id") or data.get("object_id")
         source = step_ctx.get("source_location") or data.get("source_location")
         dst = step_ctx.get("target_location") or data.get("target_location")
+
+        level = self.task_config.get("perception", "off")
+        vfault = self.task_config.get("vision_fault", "none") if level != "off" else "none"
+        if phase == "LOOKING":
+            if level == "off":
+                self.report["skipped"] = ["camera_off"]
+            self.report["looks"] += 1
+            self.look_result = self._look_areas(data)
+            if data.get("forward_photo"):
+                try:
+                    info = self.camera(dict(data, command="photo"))
+                    self.look_result["forwarded"] = bool(info.get("delivered")) if isinstance(info, dict) else True
+                except Exception:  # a broken hook must not wedge the state machine
+                    self.look_result["forwarded"] = False
+            self.event("look_result", rid, location=data.get("location", "ALL"), look=copy.deepcopy(self.look_result),
+                       terminal=False)
 
         if phase == "CAPTURING":
             if fault == "camera_timeout":
@@ -581,6 +658,25 @@ class ArmSimulator:
                 self.plan.append(("HOMING", m * 1.2, HOME, {}))
 
         elif phase == "VERIFYING_SOURCE":
+            if level != "off":
+                if vfault == "bad_photo":
+                    self._vfail("CAMERA_TIMEOUT", "相機照片無法判讀（模擬）", "BAD_PHOTO", obj)
+                    return
+                if vfault == "item_missing" or (self.objects.get(obj) != source and fault != "wrong_object_in_slot"
+                                                and not [o for o, loc in self.objects.items() if loc == source]):
+                    if self.objects.get(obj) == source:
+                        self.objects[obj] = "UNKNOWN"
+                    self._vfail("OBJECT_NOT_FOUND", f"相機在{source}沒有看到 {obj}，沒有去夾（模擬）",
+                                "ITEM_NOT_IN_AREA", obj, area=source)
+                    return
+                if vfault == "grasp_refused" and level == "areas":
+                    self._vfail("GRASP_REFUSED", "旁邊的東西離太近，夾爪張開會碰到，不夾（模擬）", "GEOMETRY", obj,
+                                area=source)
+                    return
+                if vfault == "area_full" and data.get("command") == "handover":
+                    self._vfail("WORKTOP_FULL", f"{dst}區域裡沒有放得下 {obj} 的空位，沒有去夾（模擬）", "AREA_FULL",
+                                obj, area=dst)
+                    return
             if fault == "camera_timeout":
                 self.fail("CAMERA_TIMEOUT", "Simulated camera timed out")
                 return
@@ -598,6 +694,8 @@ class ArmSimulator:
                 else:
                     self.fail("OBJECT_NOT_FOUND", "Object not observed at requested source")
                 return
+            if level != "off":
+                self._seen("source_present")
             self.event(
                 "object_found",
                 rid,
@@ -617,12 +715,25 @@ class ArmSimulator:
                 self.held_object = obj
                 self.objects[obj] = "GRIPPER"
         elif phase == "VERIFYING_GRASP":
+            if vfault == "grasp_missed_once":
+                self.report["looks"] += 1
+                self.report["retries"] = 1
+            if vfault == "grasp_missed":
+                self.report["looks"] += 2
+                self.held_object = None
+                self.gripper = "OPEN"
+                self.objects[obj] = source
+                self._vfail("GRASP_FAILED", f"夾取後相機看到 {obj} 還在原位：沒有夾起來（已重試 1 次）（模擬）",
+                            "GRASP_MISSED", obj, area=source, attempts=2)
+                return
             if fault == "grasp_failed":
                 self.gripper = "OPEN"
                 self.fail("GRASP_FAILED", "Simulated grasp sensor reports empty")
                 return
             self.held_object = obj
             self.objects[obj] = "GRIPPER"
+            if level != "off":
+                self._seen("grasp")
         elif phase == "LIFTING":
             self.event(
                 "pick_completed",
@@ -637,6 +748,13 @@ class ArmSimulator:
             self.held_object = None
             self.gripper = "OPEN"
         elif phase == "VERIFYING_PLACE":
+            if vfault == "lost_in_transit":
+                self.report["looks"] += 1
+                self._vfail("ITEM_LOST_IN_TRANSIT", f"放下後相機在{dst}沒有看到 {obj}，物品位置不明（模擬）",
+                            "NOT_SEEN_AT_TARGET", obj, area=dst)
+                return
+            if level != "off":
+                self._seen("placed")
             if fault == "place_verification_failed":
                 self.fail("PLACE_VERIFICATION_FAILED", "Released object; destination not confirmed by camera")
                 return
@@ -672,8 +790,12 @@ class ArmSimulator:
 
     def finish(self, outcome, error=None):
         data = self.active
-        obj = data.get("object_id") or self.abort_return_obj
+        obj = data.get("object_id") or self.abort_return_obj or (error or {}).get("object_id")
         extra = {}
+        if self.report is not None:
+            extra["perception"] = copy.deepcopy(self.report)
+        if self.look_result is not None and data.get("command") == "look":
+            extra["look"] = copy.deepcopy(self.look_result)
         if self.store_state is not None:
             extra["store_result"] = copy.deepcopy(self.store_state)
         if self.abort_return_to is not None:
@@ -708,12 +830,19 @@ class ArmSimulator:
         if self.active:
             raise ProtocolError("BUSY", "Change delays only while idle")
         allowed_keys = set(self.config) | {"unknown_worktop_objects"}
+        if "perception" in data and data["perception"] not in PERCEPTION_LEVELS:
+            raise ProtocolError("INVALID_REQUEST", "perception must be off, verify or areas")
+        if "vision_fault" in data and data["vision_fault"] not in VISION_FAULTS:
+            raise ProtocolError("INVALID_REQUEST", f"vision_fault must be one of {VISION_FAULTS}")
         if not isinstance(data, dict) or set(data) - allowed_keys:
             raise ProtocolError("INVALID_REQUEST", "Unknown simulation configuration")
         values = self.config.copy()
         for key in ("vision_sec", "motion_sec", "gripper_sec"):
             if key in data:
                 values[key] = finite(data[key], 0.1, 10, key)
+        for key in ("perception", "vision_fault"):
+            if key in data:
+                values[key] = data[key]
         if "fault" in data:
             if data["fault"] not in FAULTS:
                 raise ProtocolError("INVALID_REQUEST", "Unknown injected fault")
@@ -773,6 +902,7 @@ class ArmSimulator:
                 unknown_worktop_objects=self.unknown_worktop_objects,
                 locations=LOCATIONS,
                 config=self.config,
+                perception=dict(level=self.config.get("perception", "off"), ready=True),
                 world_source=self.world_source,
                 progress=round(self.step_index / len(self.plan), 3) if self.plan else None,
             )

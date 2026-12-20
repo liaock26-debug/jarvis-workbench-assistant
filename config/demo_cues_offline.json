@@ -1,0 +1,147 @@
+{
+  "title": "離線版台詞（Gemini 掛掉或額度用完時用；說法固定，不需要語言模型；14 句，2026-12-20 凌晨版）",
+  "_說明": "鍵位和正常版相同。Gemini 金鑰全部拿掉時逐句可走（3D 模擬手臂、模擬訊息；scenarios/demo/offline_script.json 可自動重播）。回答「在哪裡」時 Jarvis 會先說「我暫時連不上雲端語言模型」。第 6 句改說出名字（「…它叫剪刀」），本地視覺登記，不用 Gemini；不做視覺時跳過（藍框到第 6 句按 ↓）。員工B 的離開／回來由系統直接設定（等同 /demo 上點在場標籤），因為離線時 Jarvis 聽不懂「我先離開一下」。",
+  "speakers": {
+    "U_A": "員工A",
+    "U_B": "員工B"
+  },
+  "acts": [
+    {
+      "name": "第一幕（離線）：認得人",
+      "cues": [
+        {
+          "key": "1",
+          "speaker": "U_A",
+          "say": "我的筆在哪裡",
+          "label": "A 問筆在哪",
+          "expect": "筆在 A1（前面會先說連不上雲端）"
+        },
+        {
+          "key": "2",
+          "speaker": "U_B",
+          "say": "我的立可帶在哪裡",
+          "label": "B 問立可帶在哪",
+          "expect": "立可帶在 B1"
+        },
+        {
+          "key": "3",
+          "speaker": "U_A",
+          "say": "把我的筆拿到桌面",
+          "label": "A 筆拿到桌面",
+          "expect": "手臂把筆從 A1 拿到桌面"
+        }
+      ]
+    },
+    {
+      "name": "第二幕（離線）：當面協調",
+      "cues": [
+        {
+          "key": "4",
+          "speaker": "U_A",
+          "say": "把立可帶拿到桌面",
+          "label": "A 要立可帶",
+          "expect": "固定：沒有權限，當面問員工B；手臂不動"
+        },
+        {
+          "key": "5",
+          "speaker": "U_B",
+          "say": "可以",
+          "label": "B 當面同意",
+          "expect": "手臂把立可帶拿到桌面"
+        }
+      ]
+    },
+    {
+      "name": "第三幕（離線）：登記新東西、整理只收自己的、說停就停",
+      "cues": [
+        {
+          "key": "6",
+          "speaker": "U_A",
+          "say": "把桌上的新東西登記起來，它叫剪刀",
+          "label": "A（先放上剪刀）登記新東西",
+          "expect": "「我看到一樣新東西：剪刀，已經登記成你的，收在 A2。」（約 5–7 秒，不用 Gemini）",
+          "note": "不做視覺時跳過（按 ↓）。",
+          "drop": "剪刀"
+        },
+        {
+          "key": "7",
+          "speaker": "U_A",
+          "say": "清理桌面",
+          "label": "A 清理桌面",
+          "expect": "筆放回 A1、剪刀放回 A2；立可帶留在桌上不動"
+        },
+        {
+          "key": "8",
+          "type": "arm",
+          "command": "stop",
+          "label": "停！（第 7 句手臂移動中）",
+          "expect": "手臂暫停"
+        },
+        {
+          "key": "9",
+          "speaker": "U_A",
+          "say": "繼續",
+          "label": "A：繼續",
+          "expect": "手臂繼續完成"
+        }
+      ]
+    },
+    {
+      "name": "第四幕（離線）：物主不在",
+      "cues": [
+        {
+          "key": "0",
+          "type": "presence",
+          "speaker": "U_B",
+          "away": true,
+          "label": "B 離開（系統直接設為不在）",
+          "expect": "畫面上員工B 變成「不在」；員工B 拿手機走開"
+        },
+        {
+          "key": "Q",
+          "speaker": "U_A",
+          "say": "把筆芯盒拿到桌面",
+          "label": "A 要筆芯盒",
+          "expect": "固定：沒有權限，已傳訊息問員工B"
+        },
+        {
+          "key": "W",
+          "type": "owner_reply",
+          "decision": "approve",
+          "object": "LEAD01",
+          "speaker": "U_B",
+          "label": "B 手機按 ✅",
+          "expect": "同意後手臂搬筆芯盒（約 15 秒）"
+        }
+      ]
+    },
+    {
+      "name": "第五幕（離線）：物主回來",
+      "cues": [
+        {
+          "key": "E",
+          "type": "presence",
+          "speaker": "U_B",
+          "away": false,
+          "label": "B 回來（系統直接設為在場）",
+          "expect": "員工B 變回「在場」"
+        },
+        {
+          "key": "R",
+          "speaker": "U_A",
+          "say": "桌面上有什麼",
+          "label": "A 問桌上有什麼",
+          "expect": "桌上有員工B的立可帶和筆芯盒"
+        }
+      ]
+    }
+  ],
+  "fallbacks": [
+    {
+      "key": "P",
+      "type": "twin_drop",
+      "drop": "剪刀",
+      "label": "3D 版：剪刀放上 3D 桌面（真實手臂時不做事）"
+    }
+  ]
+}

@@ -9,6 +9,7 @@
 #   scripts/run_demo.sh restart    # 停止後重新啟動（資料庫重設為示範初始值）
 #   scripts/run_demo.sh logs       # 追蹤啟動器日誌
 #   scripts/run_demo.sh reset      # 不重啟，把資料庫、3D 世界、協調紀錄重設為初始值
+#   scripts/run_demo.sh check      # 場地檢查（約 1 分鐘，只讀）：每項 PASS/WARN/FAIL＋修正方法；--json、--quick
 #
 # 真實聲紋模式（雙麥克風 voice-detect → Jarvis 依聲紋決定每一輪的使用者）：
 #   scripts/run_demo.sh start --voiceprint     # 以上全部 + 雙麥克風聲紋節點 + Jarvis 改用聲紋身分
@@ -363,5 +364,6 @@ case "${1:-start}" in
       *) say "用法：scripts/run_demo.sh speaker-node [start|stop|restart|status]"; exit 2 ;;
     esac ;;
   reset) python3 "$ROOT/scripts/scenario_test.py" --reset-only ;;
-  *) say "用法：scripts/run_demo.sh [start|fg [--open]|stop|status|restart|logs|reset] [--voiceprint] [--camera <照片>] | speaker-node [start|stop|restart|status]"; exit 2 ;;
+  check|preflight) shift; bash "$ROOT/scripts/preflight.sh" "$@" ;;
+  *) say "用法：scripts/run_demo.sh [start|fg [--open]|stop|status|restart|logs|reset|check] [--voiceprint] [--camera <照片>] | speaker-node [start|stop|restart|status]"; exit 2 ;;
 esac

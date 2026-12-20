@@ -1,0 +1,107 @@
+{
+ "_comment": "Lab-PC site config for demo day. Only home is filled (teammate's classroom value, UNVERIFIED). Teach the rest on site: arm_teach floor, home, A1, A4, B1, B4, Workbrench (x2), Place_L, Place_R; A2/A3/B2/B3 are interpolated.",
+ "schema": "project_a_tm5_config/1",
+ "operator_verified": false,
+ "robot_ip": "192.168.50.108",
+ "_robot_ip_note": "From the teammate's config; confirm with the TA / the pendant.",
+ "driver": {
+  "interface": "send_script",
+  "service_timeout_sec": 5.0,
+  "feedback_stale_sec": 2.0
+ },
+ "frame": "robot_base",
+ "units": "mm_deg",
+ "workspace_limits_mm": {
+  "x": [
+   100,
+   700
+  ],
+  "y": [
+   -500,
+   500
+  ],
+  "z": [
+   60,
+   450
+  ]
+ },
+ "_workspace_note": "z min is the table floor: `arm_teach floor` (gripper tip touching the table) sets it to that height + 3 mm.",
+ "transit_z_mm": 288,
+ "approach_height_mm": 80,
+ "grasp_z_offset_mm": 0,
+ "place_release_offset_mm": 3,
+ "home": [
+  406,
+  -164,
+  288,
+  180,
+  0,
+  90
+ ],
+ "photo_pose": [
+  230,
+  230,
+  400,
+  -180,
+  0,
+  135
+ ],
+ "_photo_pose_note": "Camera pose used in hw3_team16 (TA: 'do not change'); re-teach if the desk is elsewhere.",
+ "locations": {},
+ "interpolate": [
+  [
+   "A1",
+   "A4"
+  ],
+  [
+   "B1",
+   "B4"
+  ]
+ ],
+ "items": {},
+ "gripper": {
+  "_note": "User confirmed 2026-12-19: same gripper as hw3_team16 (end-effector DO0, 1 = close, via /set_io module 1 pin 0). Grasp sensor (EE DI2) unverified -> use_grasp_sensor stays false.",
+  "module": "end_effector",
+  "pin": 0,
+  "close_state": 1,
+  "close_wait_sec": 1.0,
+  "open_wait_sec": 1.0,
+  "check_output_feedback": false,
+  "use_grasp_sensor": false,
+  "grasp_sensor": {
+   "module": "end_effector",
+   "pin": 2,
+   "active": 1
+  }
+ },
+ "motion": {
+  "first_run": true,
+  "first_run_ptp_percent": 5,
+  "ptp_speed_percent": 10
+ },
+ "photo": {
+  "enabled": false,
+  "method": "vision_job",
+  "vision_job": "job1",
+  "inbox_url": null
+ },
+ "state_file": "~/.project_a_tm5_state.json",
+ "perception": {
+  "_note": "Camera checks. off = taught points only (default; demo works without any of this). verify = look before/after pick and after place. areas = find the item anywhere in its area and place at a free spot. Set up with start.sh vision-* steps, switch with start.sh perception <level>.",
+  "level": "off",
+  "after_pick_only": false,
+  "looks": {
+   "main": {
+    "pose": "photo",
+    "calibration": "vision/main_calibration.json",
+    "reference_image": "vision/main_reference.png"
+   }
+  },
+  "default_look": "main",
+  "save_dir": "vision/shots",
+  "grasp": {
+   "yaw_offset_deg": 0.0,
+   "max_width_mm": 60.0
+  }
+ }
+}

@@ -1,0 +1,50 @@
+{
+  "name": "l_arm_failure_followup",
+  "description": "C 誠實回報失敗：夾取失敗 → 「再試一次」；位置是空的 → 「找找看」（雙生相機找桌面，0 次 Gemini）；從不說成功",
+  "steps": [
+    {"arm_fault": "grasp_failed"},
+    {
+      "say": "把我的筆拿到桌面",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {
+        "reply": "我沒有夾到筆，它還在 A1，要我再試一次嗎？",
+        "reply_not": "已經|完成了|拿到桌面了",
+        "objects": {"P01": {"location": "A1"}}
+      }
+    },
+    {"arm_fault": "none"},
+    {
+      "say": "再試一次",
+      "speaker": "U_A",
+      "timeout": 90,
+      "expect": {"events": ["arm_dispatch"], "objects": {"P01": {"location": "Workbrench"}}, "arm_objects": {"P01": "Workbrench"}}
+    },
+    {
+      "say": "把筆放回原位",
+      "speaker": "U_A",
+      "timeout": 90,
+      "expect": {"objects": {"P01": {"location": "A1"}}, "arm_objects": {"P01": "A1"}}
+    },
+    {"arm_fault": "object_not_found"},
+    {
+      "say": "把我的筆拿到桌面",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {"reply": "A1 是空的，我找不到你的筆，要我找找看嗎？", "objects": {"P01": {"location": "UNKNOWN"}}}
+    },
+    {"arm_fault": "none"},
+    {"desk": {"scatter": ["P01"]}},
+    {
+      "say": "找找看",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {
+        "reply": "我在桌面找到你的筆了，資料庫已經更新。",
+        "events": [{"kind": "vision_result", "mode": "find", "gemini_calls": 0}],
+        "objects": {"P01": {"location": "Workbrench"}}
+      }
+    }
+  ],
+  "requires_llm": false
+}

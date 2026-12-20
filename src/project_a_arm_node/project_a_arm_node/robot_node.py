@@ -20,10 +20,12 @@ from project_a_arm_node.robot_executor import ArmExecutor
 from project_a_arm_node.workbench_link import OBJECT_FIELDS, TOPIC as WORKBENCH_STATE_TOPIC
 
 
-def load_driver(spec, logger):
+def load_driver(spec, logger, config_path="", driver_kwargs=None):
     """Load `module.path:ClassName` custom TM5 driver or fall back to DryRunDriver."""
     if not spec or spec == "dry_run":
         return DryRunDriver(logger=logger)
+    if spec in ("tm5", "real"):
+        spec = "project_a_arm_node.tm5_driver:Tm5Driver"
     if ":" not in spec:
         raise ValueError("driver_class must be 'dry_run' or 'package.module:ClassName'")
     mod_name, cls_name = spec.split(":", 1)
@@ -31,6 +33,8 @@ def load_driver(spec, logger):
     cls = getattr(module, cls_name)
     if not isinstance(cls, type) or not issubclass(cls, ArmHardwareDriver):
         raise TypeError(f"{spec} must subclass ArmHardwareDriver")
+    if config_path:
+        return cls(config_path=config_path, logger=logger, **(driver_kwargs or {}))
     return cls()
 
 
@@ -63,8 +67,18 @@ class StandaloneRobotNode(Node):
         self.max_future_skew_sec = float(self.declare_parameter("max_future_skew_sec", 2.0).value)
         self.db_path = str(self.declare_parameter("db_path", "").value).strip()
         driver_spec = str(self.declare_parameter("driver_class", "dry_run").value)
+        driver_config = str(self.declare_parameter("driver_config", "").value).strip()
+        allow_unverified = bool(self.declare_parameter("tm5_allow_unverified", False).value)
+        start_armed = bool(self.declare_parameter("tm5_armed", False).value)
+        allow_photo = bool(self.declare_parameter("allow_photo", False).value)
+        allow_look = bool(self.declare_parameter("allow_look", False).value)
+        kwargs = {"allow_unverified": allow_unverified} if driver_config else None
+        if driver_config and start_armed:
+            kwargs["armed"] = True
 
-        driver = load_driver(driver_spec, logger=lambda m: self.get_logger().info(m))
+        driver = load_driver(
+            driver_spec, logger=lambda m: self.get_logger().info(m), config_path=driver_config, driver_kwargs=kwargs
+        )
         self.simulated = not driver.is_physical
         if requested_simulation and driver.is_physical:
             raise ValueError("simulated:=true requires a non-physical driver")
@@ -86,7 +100,16 @@ class StandaloneRobotNode(Node):
             max_past_skew_sec=self.max_past_skew_sec,
             max_future_skew_sec=self.max_future_skew_sec,
             inventory_provider=provider,
+            allow_photo=allow_photo,
+            allow_look=allow_look,
         )
+        if hasattr(driver, "on_operator_message"):
+            from project_a_arm_node.tm5_driver import OPERATOR_TOPIC
+            self.create_subscription(String, OPERATOR_TOPIC, lambda msg: driver.on_operator_message(msg.data), 10)
+            self.get_logger().warning(
+                f"Real TM5 driver loaded. armed={driver.armed}. Nothing moves until an operator publishes "
+                f'{{"action":"arm"}} on {OPERATOR_TOPIC} (scripts/arm_check.sh arm).'
+            )
         self._world_initialized = False
         if provider is not None:
             initial_rows = provider()
@@ -237,7 +260,10 @@ def main():
             port=node.lan_port,
             hub=node.hub,
             submit_fn=node.submit_from_lan,
-            mode_label="robot_node:dry_run" if is_dry_run else "robot_node:hardware",
+            mode_label="robot_node:dry_run" if is_dry_run else (
+                "robot_node:tm5" if node.arm_executor.driver.__class__.__name__ == "Tm5Driver"
+                else "robot_node:hardware"
+            ),
             auth_token=node.auth_token,
             allow_public_ip=node.allow_public_ip,
             configure_fn=node.configure_driver if is_dry_run else None,
@@ -262,6 +288,9 @@ def main():
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
+    except Exception as err:  # Ctrl+C can also surface as rclpy ExternalShutdownException
+        if type(err).__name__ != "ExternalShutdownException":
+            raise
     finally:
         node.hub.close()
         if server is not None:

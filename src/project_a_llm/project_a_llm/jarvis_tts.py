@@ -208,6 +208,30 @@ try {
 '''
 
 
+_NATIVE_SEEN = {}
+
+
+def native_linux() -> bool:
+    """True on a plain Linux PC (no Windows interop): PROJECT_A_PLATFORM=native|wsl forces it,
+    otherwise it is native exactly when powershell.exe is not on PATH. On WSL nothing changes."""
+    forced = os.getenv("PROJECT_A_PLATFORM", "").strip().lower()
+    if forced in ("native", "linux"):
+        return True
+    if forced == "wsl":
+        return False
+    key = (os.environ.get("PATH", ""), shutil.which)  # one PATH scan per process (38 ms on WSL)
+    if key not in _NATIVE_SEEN:
+        _NATIVE_SEEN[key] = shutil.which("powershell.exe") is None
+    return _NATIVE_SEEN[key]
+
+
+# No Windows voices on a native Linux PC: a sentence the online voice cannot deliver in time is
+# spoken by the offline Kokoro voice instead (a female speaker for the female online voice 曉臻),
+# else by espeak-ng. Kokoro v1.1: speakers 3-57 are Mandarin female (zf_*), 58-102 male (zm_*).
+NATIVE_FEMALE_SPEAKER = 3
+NATIVE_MALE_SPEAKER = 58
+
+
 def tts_config_path() -> Path:
     explicit = os.getenv("PROJECT_A_TTS_CONFIG", "").strip()
     if explicit:
@@ -755,11 +779,22 @@ def loudness_filters(settings: dict) -> str:
     return ",".join(filters) if filters else "anull"
 
 
+def trim_filters() -> str:
+    """The online voice pads every sentence with ~0.2 s of silence before and ~0.75 s after
+    (measured 2026-12-20), which is heard as a long stop between sentences. Keep 0.02 s / 0.12 s.
+    PROJECT_A_TTS_TRIM=0: off."""
+    if os.getenv("PROJECT_A_TTS_TRIM", "1").strip().lower() in ("0", "false", "no"):
+        return ""
+    edge = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence={keep}"
+    return ",".join([edge.format(keep="0.02"), "areverse", edge.format(keep="0.12"), "areverse"]) + ","
+
+
 def render_audio(src: Path, dst_wav: Path, settings: dict) -> None:
     """Decode any audio (the online voice is MP3) to the same normalized 24 kHz WAV as the Windows path."""
     tmp_out = dst_wav.with_name(dst_wav.stem + f"_{os.getpid()}_{threading.get_ident()}.tmp.wav")
     proc = subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-af", loudness_filters(settings),
+        ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src),
+         "-af", trim_filters() + loudness_filters(settings),
          "-ac", "1", "-ar", "24000", "-sample_fmt", "s16", str(tmp_out)],
         capture_output=True, text=True, check=False, timeout=30)
     if proc.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size <= 44:
@@ -867,6 +902,7 @@ class TtsSynthesizer:
             "worker_ready": kokoro_ready if settings["engine"] == "kokoro" else win_ready,
             "worker_info": dict(self.worker_info),
             "warning": self.last_fallback_warning,
+            "native_linux": native_linux(),
         }
 
     def _start_windows_worker_locked(self) -> bool:
@@ -934,9 +970,19 @@ class TtsSynthesizer:
 
     def warm_up(self) -> None:
         settings = load_tts_settings()
+        native = native_linux()
+        if native and settings["engine"] in ("windows", "edge"):
+            def start_fallback():  # no Windows voice here: offline Kokoro is the warm fallback instead
+                try:
+                    self._start_worker_locked()
+                except Exception as error:
+                    self.last_fallback_warning = str(error)
+            threading.Thread(target=start_fallback, daemon=True, name="kokoro-fallback-start").start()
         with self.lock:
             try:
-                if settings["engine"] in ("windows", "edge"):  # edge keeps Windows warm as its fallback
+                if native:
+                    pass
+                elif settings["engine"] in ("windows", "edge"):  # edge keeps Windows warm as its fallback
                     self._stop_worker_locked()
                     self._start_windows_worker_locked()
                 else:  # kokoro, with the Windows voice warm as its fallback
@@ -986,7 +1032,36 @@ class TtsSynthesizer:
             detail = proc.stderr.decode("utf-8", errors="replace")[-300:]
             raise RuntimeError(f"Windows 語音合成失敗：{detail}")
 
+    def _synthesize_native(self, text: str, raw_wav: Path, settings: dict, voice: str = "male") -> None:
+        """The fallback voice on a native Linux PC: offline Kokoro, else espeak-ng."""
+        errors = []
+        if kokoro_model_status()["installed"] and time.monotonic() >= self.kokoro_down_until:
+            default = NATIVE_FEMALE_SPEAKER if voice == "female" else NATIVE_MALE_SPEAKER
+            speaker = int(env_float("PROJECT_A_TTS_NATIVE_SPEAKER", default))
+            try:
+                self.kokoro.request(text, raw_wav, speaker, settings["speed"], kokoro_timeout(text))
+                if raw_wav.is_file():
+                    self.win_last_voice = f"Kokoro #{speaker}"
+                    return
+                errors.append("Kokoro 沒有輸出")
+            except Exception as error:
+                errors.append(str(error)[:120])
+                self.kokoro_down_until = time.monotonic() + env_float("PROJECT_A_TTS_KOKORO_COOLDOWN", 20.0)
+        espeak = shutil.which("espeak-ng")
+        if espeak:
+            wpm = max(80, min(400, int(175 * float(settings.get("speed", 1.0)))))
+            proc = subprocess.run([espeak, "-v", "cmn", "-s", str(wpm), "-w", str(raw_wav), text],
+                                  capture_output=True, timeout=30, check=False)
+            if proc.returncode == 0 and raw_wav.is_file() and raw_wav.stat().st_size > 44:
+                self.win_last_voice = "espeak-ng"
+                return
+            errors.append("espeak-ng 失敗")
+        raise RuntimeError("沒有可用的離線語音：" + ("；".join(errors) or
+                           "請安裝 Kokoro 模型（scripts/setup_jarvis_voice.py）或 espeak-ng"))
+
     def _synthesize_windows(self, text: str, raw_wav: Path, settings: dict, voice: str = "male") -> None:
+        if native_linux():
+            return self._synthesize_native(text, raw_wav, settings, voice)
         if self._start_windows_worker_locked() and self.win_workdir and self.win_workdir_host:
             self.req_seq += 1
             fname = f"win_{self.req_seq}.wav"
@@ -1016,6 +1091,8 @@ class TtsSynthesizer:
             self.edge_dir = edge_cache_dir()
         audio_key = hashlib.sha256(f"{text}\x00{voice}\x00{rate}".encode("utf-8")).hexdigest()[:32]
         level = f"{settings['loudnorm']}|{settings['target_lufs']}|{settings['gain_db']}"
+        if trim_filters():
+            level += "|trim1"  # sentences rendered before the silence trim are rendered again from the MP3
         wav_key = hashlib.sha256(f"{audio_key}|{level}".encode("utf-8")).hexdigest()[:32]
         return self.edge_dir / f"{audio_key}.mp3", self.edge_dir / f"{wav_key}.wav"
 

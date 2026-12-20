@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import time
 
 
 def main():
@@ -13,6 +14,7 @@ def main():
     from src.live import run_live
 
     def emit(event):
+        event = dict(event, emitted_at=time.time())  # Windows clock: the WSL node measures each observation's age
         line = json.dumps(event, ensure_ascii=False, allow_nan=False)
         print(line, flush=True)
         if event.get("kind") in ("features", "status", "error"):

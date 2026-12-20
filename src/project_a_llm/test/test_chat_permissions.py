@@ -369,5 +369,9 @@ def test_plain_desk_question_is_answered_from_the_database_without_the_model():
     assert ask("桌上有什麼？") == "桌面上現在有你的橡皮擦和員工B的立可帶。"
     assert ask("桌上有什麼", "U_B") == "桌面上現在有你的立可帶和員工A的橡皮擦。"
     assert model.seen == []
+    # A typed or cue-page line that opens with the wake word takes the same fixed path.
+    assert ask("Jarvis，桌上有什麼") == "桌面上現在有你的橡皮擦和員工B的立可帶。"
+    assert ask("嘿 Jarvis 桌面上現在有什麼") == "桌面上現在有你的橡皮擦和員工B的立可帶。"
+    assert model.seen == []
     # Anything beyond the plain question still goes to the model.
     assert ask("桌上有我的筆嗎") == "桌面上現在有立可帶。" and len(model.seen) == 1

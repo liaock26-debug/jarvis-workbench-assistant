@@ -57,6 +57,19 @@ class ArmTracking:
         row = self.db.execute("SELECT location FROM objects WHERE object_id=?", (oid,)).fetchone()
         return row[0] if row else None
 
+    def _arm_safe_location(self, oid, event):
+        """Real-arm contract: an arm_safe failure names where the item is now (event.object_location),
+        e.g. source after GRASP_MISSED or after a full target (error.returned_to), UNKNOWN after
+        ITEM_NOT_IN_AREA / ITEM_LOST_IN_TRANSIT. Apply it; returns the location or None."""
+        err = event.get("error")
+        where = event.get("object_location")
+        if (not oid or not isinstance(err, dict) or err.get("arm_safe") is not True
+                or event.get("held_object") == oid or (err.get("object_id") not in (None, oid))
+                or not (where in VALID_LOCATIONS or where == "UNKNOWN")):
+            return None
+        self.db.execute("UPDATE objects SET location=? WHERE object_id=?", (where, oid))
+        return where
+
     def _finish_store(self, request, event, confirmed):
         summary = event.get("store_result")
         if not isinstance(summary, dict) or not isinstance(summary.get("stored_objects"), list):
@@ -100,12 +113,17 @@ class ArmTracking:
             if not isinstance(skipped, dict):
                 continue
             oid = skipped.get("object_id")
-            if (skipped.get("reason") == "NOT_ON_WORKTOP" and isinstance(oid, str)
+            if (skipped.get("reason") in ("NOT_ON_WORKTOP", "ITEM_NOT_IN_AREA", "OBJECT_NOT_FOUND") and isinstance(oid, str)
                     and oid and oid not in confirmed):
                 self.db.execute(
                     "UPDATE objects SET location='UNKNOWN' WHERE object_id=? AND location=?",
                     (oid, WORKTOP),
                 )
+            elif (skipped.get("reason") == "ITEM_LOST_IN_TRANSIT" and isinstance(oid, str)
+                    and oid and oid not in confirmed):
+                # Grasped, then not in the gripper on arrival: nobody knows where it is.
+                self.db.execute("UPDATE objects SET location='UNKNOWN' WHERE object_id=?", (oid,))
+            # GRASP_MISSED / AREA_FULL: the item was never carried away, so its record stays.
         return error
 
     def consume(self, event):
@@ -255,7 +273,20 @@ class ArmTracking:
 
                 if oid:
                     cur_loc = self._object_location(oid)
-                    if err_code == "OBJECT_NOT_FOUND" and event.get("held_object") != oid:
+                    trusted = self._arm_safe_location(oid, event)
+                    if trusted:
+                        cur_loc = trusted
+                    elif err_code == "ITEM_LOST_IN_TRANSIT" and event.get("held_object") != oid:
+                        # Grasped but gone on arrival: location unknown, wherever it was recorded.
+                        self.db.execute("UPDATE objects SET location='UNKNOWN' WHERE object_id=?", (oid,))
+                        cur_loc = "UNKNOWN"
+                    elif err_code in ("GRASP_MISSED", "GRASP_FAILED") and event.get("held_object") != oid:
+                        # The fingers closed on nothing: the item is still where it was picked from.
+                        back = event.get("object_location") or req.get("source_location")
+                        if cur_loc == "GRIPPER" and back in VALID_LOCATIONS:
+                            self.db.execute("UPDATE objects SET location=? WHERE object_id=?", (back, oid))
+                            cur_loc = back
+                    elif err_code in ("OBJECT_NOT_FOUND", "ITEM_NOT_IN_AREA") and event.get("held_object") != oid:
                         # Camera confirmed the requested slot does not contain the item.
                         self.db.execute(
                             "UPDATE objects SET location='UNKNOWN' WHERE object_id=? AND location=?",
@@ -284,7 +315,9 @@ class ArmTracking:
                             )
                     elif cur_loc == "GRIPPER" or (
                         outcome not in ("SUCCEEDED", "ABORTED")
-                        and err_code not in ("CAMERA_TIMEOUT", "WRONG_OBJECT_IN_SLOT", "GRASP_FAILED", "SINGULARITY", "CONTROL_DEVIATION", "TIMEOUT")
+                        and err_code not in ("CAMERA_TIMEOUT", "WRONG_OBJECT_IN_SLOT", "GRASP_FAILED", "SINGULARITY", "CONTROL_DEVIATION", "TIMEOUT",
+                                             "GRASP_MISSED", "AREA_FULL", "WORKTOP_FULL", "GRASP_REFUSED",
+                                             "PERCEPTION_NOT_READY", "LOCATION_NOT_TAUGHT")
                         and event.get("object_location") != cur_loc
                     ):
                         # Released or stopped mid-flight without confirmed placement.
@@ -302,6 +335,10 @@ class ArmTracking:
 
                 elif cmd == "store":
                     error = self._finish_store(req, event, stored_locations)
+                    # The arm stops at the first failed item and names it (error.object_id).
+                    failed_oid = err_obj.get("object_id") if isinstance(err_obj, dict) else None
+                    if failed_oid:
+                        self._arm_safe_location(failed_oid, event)
                     if "held_object" in event and event["held_object"] is None:
                         self.db.execute(
                             "UPDATE objects SET location='UNKNOWN' WHERE location='GRIPPER'"
@@ -345,6 +382,10 @@ class ArmTracking:
                 receipt["store_result"] = event["store_result"]
             if event.get("returned_to") is not None:
                 receipt["returned_to"] = event["returned_to"]
+            # Perception ladder (verify/areas): what the camera checked, and a look command's areas.
+            for key in ("perception", "look"):
+                if event.get(key) is not None:
+                    receipt[key] = event[key]
 
             self.db.execute(
                 "UPDATE arm_receipts SET seq=?,location=?,terminal=?,receipt=? WHERE boot=? AND request_id=?",

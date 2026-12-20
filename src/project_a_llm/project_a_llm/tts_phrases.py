@@ -16,6 +16,8 @@ VOICE_LOOP = (
     "我正在查詢資料，請稍等。", "我還在處理，請稍等一下。", "我還在忙，請等一下再說一次。",
     "好的，我回到待機。", "這次處理失敗，請看畫面的錯誤訊息。",
     "我還不認得你的聲音，所以不能幫你操作手臂。請已註冊的使用者再說一次。",
+    # Opening words of a model answer, spoken at once while the rest of the sentence is synthesised.
+    "好的，", "好，", "沒問題，", "收到，", "了解，", "可以，", "當然，",
 )
 
 
@@ -82,10 +84,16 @@ def _desk_scan_sentences():
     return [desk_scan.ACKNOWLEDGEMENT, desk_scan.NOT_IDENTIFIED] + [desk_scan.unavailable_reply(p) for p in phrases]
 
 
+def _desk_act_sentences():
+    """Desk look / registration / pickup-failure wording (vision-flow's desk_act builders)."""
+    from project_a_llm import desk_act
+    return list(desk_act.register_sentences()) + list(desk_act.failure_sentences())
+
+
 def fixed_sentences():
     """All known fixed sentences (whole replies; the TTS layer splits them into sentences)."""
     out = list(VOICE_LOOP)
-    for source in (_template_sentences, _coordinator_sentences, _desk_scan_sentences):
+    for source in (_template_sentences, _coordinator_sentences, _desk_scan_sentences, _desk_act_sentences):
         try:
             out += source()
         except Exception:  # one broken source must not stop the rest from being pre-made

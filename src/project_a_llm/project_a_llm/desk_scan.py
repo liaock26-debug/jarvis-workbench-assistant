@@ -26,7 +26,7 @@ NUMERALS = "零一兩三四五六七八九十"
 # ---- fast path -------------------------------------------------------------------------------
 _WAKE = r"(?:(?:jarvis|賈維斯|嘉維斯)[，,、\s]*)?"
 _POLITE = r"(?:請|麻煩(?:你)?|那|好|嗯)?[，,]?(?:你)?(?:可以|能不能|能否)?(?:幫我|替我|幫忙)?(?:先|再)?"
-_DESK = r"(?:工作)?(?:桌上|桌面上?|台上|檯上|檯面上?|台面上?)|工作區(?:上)?"
+_DESK = r"(?:工作)?(?:桌上|桌子上|桌面上?|台上|檯上|檯面上?|台面上?)|工作區(?:上)?"
 _LOOK = r"(?:看一下|看一看|看看|看|瞧一下|瞧瞧|瞄一下|拍(?:一下|張照(?:片)?|個照)?(?:看看)?|掃描|掃一下|掃一掃|檢查一下|檢查|辨識一下|辨識|認一下)"
 _WHAT = (r"(?:現在|目前)?(?:有(?:什麼|甚麼|哪些)(?:東西)?|多了(?:什麼|甚麼|哪些)(?:東西)?|有沒有(?:新(?:的)?)?東西|"
          r"(?:的|上的)?(?:新)?(?:東西|物品)|是什麼)?")
@@ -36,6 +36,9 @@ SCAN_PATTERNS = (
     re.compile(rf"{_WAKE}{_POLITE}{_LOOK}(?:一下)?(?:桌面|工作台|工作檯|工作區)"),
     re.compile(rf"{_WAKE}{_POLITE}(?:把|將)?(?:{_DESK})(?:的|上的)?(?:新)?(?:東西|物品)(?:都|全部)?{_REGISTER}"),
     re.compile(rf"{_WAKE}{_POLITE}{_REGISTER}(?:{_DESK})(?:的|上的)?(?:新)?(?:東西|物品)"),
+    # "new" things can only be answered by looking: 「桌上有什麼新東西」「桌上多了什麼」
+    re.compile(rf"{_WAKE}(?:{_DESK})(?:現在|目前)?(?:有(?:什麼|甚麼|哪些)新(?:的)?(?:東西|物品)|"
+               rf"有沒有新(?:的)?(?:東西|物品)|多了(?:什麼|甚麼|哪些)(?:東西)?)(?:嗎|呢)?"),
 )
 NOT_A_COMMAND = re.compile(r"不要|別|不用|不必|如果|假設|是否|為什麼|怎麼(?!樣)")
 
@@ -46,6 +49,22 @@ def desk_scan_command(text):
     if not phrase or len(phrase) > 40 or NOT_A_COMMAND.search(phrase):
         return False
     return any(pattern.fullmatch(phrase) for pattern in SCAN_PATTERNS)
+
+
+_GIVEN = re.compile(r"[，,、]?(?:它|這個|那個|這|那)?(?:叫做|叫|是)(?:一個|一支|一把|一盒|一張)?"
+                    r"([\u3400-\u9fffA-Za-z0-9]{1,12}?)(?:喔|哦|啦|吧)?$")
+
+
+def desk_scan_request(text):
+    """(is a desk-scan request, name the speaker gave): 「把桌上的新東西登記起來，它叫剪刀」→ (True, "剪刀")."""
+    if desk_scan_command(text):
+        return True, ""
+    phrase = re.sub(r"\s+", "", str(text or "")).rstrip("。！!？?～~")
+    match = _GIVEN.search(phrase)
+    if not match or match.start() == 0 or not desk_scan_command(phrase[:match.start()]):
+        return False, ""
+    name = registered_name(match.group(1))
+    return True, ("" if name == "物品" else name)
 
 
 # ---- sorting detections ----------------------------------------------------------------------

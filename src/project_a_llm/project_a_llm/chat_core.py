@@ -10,7 +10,7 @@ from project_a_llm.chat_identity import (
     DEFAULT_ASSISTANT_NAME, asks_assistant_name, assistant_introduction, correct_self_introduction,
 )
 from project_a_llm.inventory import pickup_command, robot_control_command, storage_command, traditional
-from project_a_llm.desk_scan import desk_scan_command
+from project_a_llm.desk_scan import desk_scan_request
 from project_a_llm.workbench_layout import (
     ACTION_LOCATION_IDS, DELIVERY_GROUP, DELIVERY_LOCATIONS, MODEL_WORKBENCH_CONTEXT,
     QUERY_LOCATION_IDS, STORAGE_ZONES,
@@ -126,7 +126,9 @@ TOOLS.append({"type": "function", "function": {
     "name": "desk_scan",
     "description": "用手臂的相機拍桌面並辨識上面的物品：已登記的報告現況，新的物品登記為本輪發話者的並安排收納格。只有使用者要你去看、掃描或登記桌上的東西時才呼叫；單純問桌上有什麼請直接依資料庫回答。",
     "parameters": {"type": "object", "additionalProperties": False,
-        "properties": {"target": {"type": "string", "enum": ["Workbrench"], "description": "固定是桌面，可省略"}}}}})
+        "properties": {"target": {"type": "string", "enum": ["Workbrench"], "description": "固定是桌面，可省略"},
+                       "name": {"type": "string", "description": "使用者已經說出的新物品名稱（例如「它叫剪刀」），沒說就省略"},
+                       "find": {"type": "string", "description": "要用相機到各區找的已登記物品名稱（使用者說某物不見了、要你找找看時）"}}}}})
 
 COORDINATOR_ACTIONS = ("permission_reply", "presence_update", "desk_scan")
 TEMPLATED_ACTIONS = ("permission_reply", "desk_scan")  # node-built replies; never re-run in one turn
@@ -156,9 +158,13 @@ def validate_tool(call, actor):
         # No free-form arguments. An unknown speaker is answered by the node (it refuses to register).
         if args in (None, ""):
             args = {}
-        if not isinstance(args, dict) or set(args) - {"target"} or args.get("target", "Workbrench") != "Workbrench":
+        if (not isinstance(args, dict) or set(args) - {"target", "name", "find"}
+                or args.get("target", "Workbrench") != "Workbrench"):
             raise ValueError("desk_scan 不接受參數")
-        return {"action": name, "item": "", "location": "", "person": ""}
+        finding = args.get("find") if isinstance(args.get("find"), str) else ""
+        given = finding or (args.get("name") if isinstance(args.get("name"), str) else "")
+        given = re.sub(r"[^\u3400-\u9fffA-Za-z0-9]", "", given)[:12]
+        return {"action": name, "item": given, "location": "find" if finding else "", "person": ""}
     if name in COORDINATOR_ACTIONS:
         if not isinstance(args, dict) or not actor or actor == "UNKNOWN":
             raise ValueError("需要先確認發話者身分")
@@ -225,6 +231,9 @@ def template_reply(args, receipt):
     the model still handles every non-routine case. ``receipt["spoken"]`` is text the node already
     streamed while the arm was moving; the reply always starts with it.
     """
+    if isinstance(receipt, dict) and receipt.get("failure_say"):
+        # A camera-checked arm outcome (desk_act.failure_reply): one plain sentence, never a success claim.
+        return receipt.get("spoken", "") + receipt["failure_say"]
     if not isinstance(receipt, dict) or receipt.get("error") or receipt.get("clarification"):
         return None
     spoken = receipt.get("spoken", "")
@@ -258,6 +267,7 @@ def template_reply(args, receipt):
     homeless = receipt.get("left_without_home") or []
     if homeless:
         text += "、".join(o.get("name", "東西") for o in homeless) + "還沒有收納格，我先留在桌上。"
+    text += receipt.get("look_offer") or ""  # 「桌上還有一樣我不認得的東西，要登記成你的嗎？」
     return spoken + text
 
 
@@ -444,13 +454,19 @@ def _resolve_pending_delivery_followup(history, phrase):
     return None
 
 
+WAKE_PREFIX = re.compile(r"^(?:(?:hey|嘿)[,，\s]*)?(?:jarvis|賈維斯|賈維思)[,，。!！、\s]*", re.I)
+
+
 def run_turn(model, history, text, actor, think, tool, emit, voice=False, speaker_context=None,
              *, assistant_name=DEFAULT_ASSISTANT_NAME, extra_system="", forced_call=None):
     """Return a complete turn; caller commits history only on success."""
     if asks_assistant_name(text):
         return [dict(role="user", content=text),
                 dict(role="assistant", content=assistant_introduction(assistant_name))]
+    # A typed or cue-page line may open with the wake word (「Jarvis，清理桌面」); the voice layer
+    # already removes it, so remove it here too or the fixed-command paths below miss the line.
     phrase = traditional(text.strip())
+    phrase = WAKE_PREFIX.sub("", phrase).strip() or phrase
     # Guide cross-user handoff ("把我的筆拿給員工B") when no delivery direction is specified
     if re.search(r"(?:拿給|交給|送給|轉交給?)\s*(?:員工\s*[AB]|U_[AB])", phrase):
         from project_a_llm.workbench_layout import delivery_mentions
@@ -466,7 +482,8 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
             "不是物品儲位或手臂座標；不可據此推算搬運目的地。未知身分須先確認。\n"
             + json.dumps(speaker_context, ensure_ascii=False))
     if voice:
-        messages[0]["content"] += ("\n現在是語音對話。請用一到兩句自然口語回答，不使用 Markdown、清單或括號；"
+        messages[0]["content"] += ("\n現在是語音對話。請用一到兩句自然口語回答，總長盡量在四十字以內，"
+            "第一句要短（十五字左右，先講結論），不使用 Markdown、清單或括號；"
             "不要唸出物品或使用者的內部編號，直接說物品與員工名稱。"
             "聽不清楚時簡短確認，不要把無關詞硬猜成物品或儲位。")
     if extra_system:
@@ -476,9 +493,10 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
     deadline = time.monotonic() + 120
     tool_count = 0
     mutations = {}
-    if forced_call is None and desk_scan_command(phrase):
+    scan_request, given_name = desk_scan_request(phrase) if forced_call is None else (False, "")
+    if scan_request:
         # 「看一下桌上有什麼」: a clear request to look; never a plain "桌上有什麼" database question.
-        forced_call = dict(name="desk_scan", arguments={})
+        forced_call = dict(name="desk_scan", arguments={"name": given_name} if given_name else {})
     if forced_call is None:
         answer = desk_answer(phrase, actor, tool)
         if answer:  # the plain desk question: the database is the only source, no model call
@@ -540,6 +558,9 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
               and isinstance(last_action[1], dict) and last_action[1].get("say")):
             # The desk scan reply is built from the vision and database results: no model call.
             quick = template_reply(*last_action)
+        elif (not use_parser and last_action is not None and isinstance(last_action[1], dict)
+              and last_action[1].get("failure_say")):
+            quick = template_reply(*last_action)  # a fixed failure sentence + offer, no model call
         if quick is not None:
             already = last_action[1].get("spoken", "")
             emit("reply_templated", step=step + 1)
@@ -620,6 +641,10 @@ def run_turn(model, history, text, actor, think, tool, emit, voice=False, speake
                 ids = [c["args"]["object_id"] for r in dispatched for c in r.get("commands", [])] or [
                     t["object_id"] for r in dispatched for t in r.get("tasks", [])]
                 reply["content"] = "已派送「" + "、".join(ids) + "」的搬運指令，尚未收到手臂完成回報。"
+            elif any(r.get("failure_say") for r in receipts):
+                # A camera-checked outcome: the node's fixed sentence and offer (desk_act.failure_reply).
+                failed = next(r for r in receipts if r.get("failure_say"))
+                reply["content"] = failed.get("spoken", "") + failed["failure_say"]
             elif any(r.get('execution') == 'aborted' for r in receipts):
                 returned = [
                     f"{c.get('object_id') or ''}已放回 {c['returned_to']}".strip()

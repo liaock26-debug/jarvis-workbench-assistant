@@ -3,11 +3,35 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
 from collections import deque
+
+
+_NATIVE_SEEN = {}
+
+
+def native_linux():
+    """(Same rule as jarvis_microphones.native_linux.) True on a plain Linux PC (no Windows interop): PROJECT_A_PLATFORM=native|wsl forces it,
+    otherwise it is native exactly when powershell.exe is not on PATH. On WSL nothing changes."""
+    forced = os.getenv("PROJECT_A_PLATFORM", "").strip().lower()
+    if forced in ("native", "linux"):
+        return True
+    if forced == "wsl":
+        return False
+    key = (os.environ.get("PATH", ""), shutil.which)  # one PATH scan per process (38 ms on WSL)
+    if key not in _NATIVE_SEEN:
+        _NATIVE_SEEN[key] = shutil.which("powershell.exe") is None
+    return _NATIVE_SEEN[key]
+
+
+def default_source_name():
+    """The capture device used when none is chosen: WSLg's RDPSource on WSL, the system default
+    (PulseAudio or PipeWire) on a native Linux PC."""
+    return "@DEFAULT_SOURCE@" if native_linux() else "RDPSource"
 
 OUTPUT = threading.Lock()
 PROTOCOL_OUT = sys.stdout
@@ -38,10 +62,12 @@ def context_echo(text, context=None):
     import difflib
 
     context = ASR_CONTEXT if context is None else context
-    said, prompt = _letters(text), _letters(context)
+    # The wake word is in the prompt too: 「Jarvis，清理桌面」 must not count as copied from it.
+    wake = re.compile(r"jarvis|賈維斯", re.I)
+    said, prompt = _letters(wake.sub("", text or "")), _letters(wake.sub("", context))
     if len(said) < 8 or not prompt:
         return False
-    items = {_letters(item) for item in re.split(r"[、。：:，,]", context)}
+    items = {_letters(wake.sub("", item)) for item in re.split(r"[、。：:，,]", context)}
     if said in items:
         return False  # one command of the prompt's list said on its own: 「看一下桌上有什麼」
     if said in prompt:
@@ -55,8 +81,43 @@ STOP_WORDS = re.compile(r"(停下來|停止|暫停|等一下|等等|停|stop)", 
 # Words the monitor reacts to while a turn runs: stop first (safety), then resume / abort a paused arm.
 CONTROL_WORDS = (("stop", STOP_WORDS), ("resume", re.compile(r"(繼續|恢復)")),
                  ("abort", re.compile(r"(放棄|取消|不要了)")))
+# The name as the recogniser writes it (it hears it far more reliably than the small wake spotter).
+WAKE_NAME = r"(jarvis|jervis|[賈贾加佳假家嘉甲架駕驾][維维]斯)"
+WAKE_TEXT = re.compile(WAKE_NAME, re.I)
+# The name used as a call: at the start, or right after punctuation or 「嘿／hey」 (「Jarvis，…」「嘿 Jarvis」),
+# not inside a sentence (「让 Jarvis 爬去爬山吧」, a misrecognition of chatter, 2026-12-19 corpus).
+WAKE_CALL = re.compile(r"(?:^|[，,。.！!？?、：:；;]|嘿|hey|hi|喂)\s*" + WAKE_NAME, re.I)
+
+
+def echo_share(text, own):
+    """Share of the letters of ``text`` that are Jarvis's own words picked up by the microphone."""
+    import difflib
+    said, mine = _letters(text or ""), _letters(own or "")
+    if not said or not mine:
+        return 0.0
+    blocks = difflib.SequenceMatcher(None, said, mine, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in blocks if block.size >= 2) / len(said)
+
+
+def strip_own_echo(text, own, min_letters=6, share=0.75):
+    """Drop the longer clauses of a transcript that repeat what Jarvis itself just said (its
+    loudspeaker heard by the microphone). Short clauses stay: a person may answer with Jarvis's
+    own words (「找找看」「拿到桌面」)."""
+    parts = [part for part in re.split(r"(?<=[，,。！!？?、：:；;\s])", text or "") if part]
+    return "".join(part for part in parts
+                   if not (len(_letters(part)) >= min_letters and echo_share(part, own) >= share)).strip()
+
+
+def strip_echo(text, own):
+    """Drop the clauses of a transcript that are Jarvis's own (notice) words heard back."""
+    parts = [part for part in re.split(r"(?<=[，,。！!？?、：:；;\s])", text or "") if part]
+    return "".join(part for part in parts if echo_share(part, own) < 0.6).strip()
+
+
 STOP_ONLY = re.compile(r"^(?:jarvis[，,\s]*)?(?:停下來|停止|暫停|等一下|等等|停|stop)(?:一下)?[。！!，,\s]*$", re.I)
-QUESTION = re.compile(r"(在哪裡|在哪|在哪兒|嗎|呢|幾個|多少|什麼|有沒有)[？?。！!\s]*$")
+QUESTION = re.compile(r"(在哪裡|在哪|在哪兒|哪裡|嗎|呢|幾個|多少|什麼|甚麼|什么|啥|有沒有|是不是|對不對|好不好|怎麼樣|誰)[？?。！!\s]*$")
+# The recogniser's own sentence-final punctuation: it hears the falling intonation of a finished sentence.
+SENTENCE_FINAL = re.compile(r"[。？?！!]\s*$")
 SLOT = dict(zip("一二三四１２３４", "12341234"))
 
 
@@ -116,6 +177,15 @@ def emit(phase, **fields):
         print(json.dumps(dict(phase=phase, **fields), ensure_ascii=False), file=PROTOCOL_OUT, flush=True)
 
 
+class SpeechEnd(float):
+    """Wall-clock time the speech ended (as before) that also carries the same instant on WSL's
+    monotonic clock, which voiceprint matching uses: WSL's wall clock can be stepped mid-turn."""
+    def __new__(cls, wall, mono):
+        value = super().__new__(cls, wall)
+        value.mono = mono
+        return value
+
+
 class AudioInput:
     def __init__(self, np, spotter):
         self.np, self.spotter = np, spotter
@@ -132,7 +202,8 @@ class AudioInput:
         self.recent_rms = deque(maxlen=60)  # last 6 s of frame levels
         self.ambient_rms = 0.0
         self.capture_settings = None
-        source = os.getenv("PROJECT_A_VOICE_SOURCE", "RDPSource")
+        self.force_flag = threading.Event()  # push-to-talk pressed during a capture already running
+        source = os.getenv("PROJECT_A_VOICE_SOURCE", default_source_name())
         self.source = os.getenv("PROJECT_A_VOICE_SOURCE_LABEL", source)
         command = json.loads(os.getenv("PROJECT_A_VOICE_CAPTURE_COMMAND", "null")) or [
             "parec", "--raw", "--latency-msec=100", "--format=s16le", "--channels=1", "--rate=16000", "--device", source
@@ -148,15 +219,60 @@ class AudioInput:
         noisy_room = min(0.0600, getattr(self, "ambient_rms", 0.0) * 2.2)  # only matters above about -60 dBFS
         return round(max(self.floor_rms, quiet_room, noisy_room), 6)
 
+    def set_wake_threshold(self, value):
+        with self.kws_lock:
+            self.spotter.set_threshold(value)
+
+    def note_own(self, spoken, ended):
+        """Remember what Jarvis says (and when it stopped), to keep its echo out of the next capture."""
+        if not hasattr(self, "own_log"):
+            self.own_log = deque(maxlen=16)
+        self.own_log.append((time.monotonic(), spoken))
+        if ended:
+            self.own_ended = time.monotonic()
+
+    def recent_own(self, seconds):
+        now = time.monotonic()
+        return "".join(text for at, text in getattr(self, "own_log", ()) if now - at < seconds)
+
     def enable_wake(self, enabled):
         with self.kws_lock:
             self.enabled = enabled
             self.spotter.reset()
 
     def read(self):
+        # PROJECT_A_AUDIO_LAG_LOG=<file>: one line per second (and per stall) with how far the audio
+        # read so far is behind the wall clock, and how long wake-word decoding and emit() took.
+        lag_log = os.getenv("PROJECT_A_AUDIO_LAG_LOG", "").strip()
+        lag_file = open(lag_log, "a", buffering=1, encoding="utf-8") if lag_log else None
+        first_at = last_read = None
+        kws_max = emit_max = gap_max = 0.0
+        self.first_frame_wall = None
+        self.stream_behind = 0.0
         try:
             while True:
+                wait_started = time.monotonic()
                 raw = self.proc.stdout.read(3200)
+                # How far the audio is behind real time. A live microphone delivers at the true rate,
+                # so this should stay near 0; it grows if audio is queued anywhere (a stalled reader, a
+                # slow clock in the audio server). Wall clock on purpose: WSL keeps it synced to Windows.
+                wall = time.time()
+                self.first_frame_wall = self.first_frame_wall or wall
+                self.stream_behind = (wall - self.first_frame_wall) - self.seq * 0.1
+                if lag_file is not None:
+                    now = time.monotonic()
+                    first_at = first_at or now
+                    gap = now - (last_read or now)
+                    gap_max = max(gap_max, gap)
+                    if gap > 0.4 or self.seq % 10 == 0:
+                        lag_file.write(json.dumps(dict(
+                            t=round(wall, 2), frames=self.seq + 1,
+                            behind=round(self.stream_behind, 2),  # >0: audio arrives late
+                            gap=round(gap, 2), blocked_in_read=round(now - wait_started, 2),
+                            kws_ms=round(kws_max * 1000), emit_ms=round(emit_max * 1000),
+                            kws_on=self.enabled)) + "\n")
+                        kws_max = emit_max = 0.0
+                    last_read = now
                 if len(raw) != 3200:
                     message = ""
                     try:
@@ -180,6 +296,7 @@ class AudioInput:
                     self.seq += 1
                     self.frames.append((self.seq, raw, rms))
                     self.condition.notify_all()
+                kws_started = time.monotonic()
                 with self.kws_lock:
                     if self.enabled:
                         # Boost voice frames gently for KWS on quiet Bluetooth/laptop mics without boosting silence.
@@ -198,8 +315,10 @@ class AudioInput:
                             self.last_hit = time.time()
                             self.hit_count += 1
                             emit("wake", keyword=self.spotter.keyword)
+                    kws_max = max(kws_max, time.monotonic() - kws_started)
                     if time.monotonic() - self.last_telemetry >= 0.15:
                         self.last_telemetry = time.monotonic()
+                        emit_started = time.monotonic()
                         emit(
                             "telemetry",
                             source=self.source,
@@ -215,16 +334,23 @@ class AudioInput:
                             confidence=None,
                             kws_enabled=self.enabled,
                             audio_frames=self.seq,
+                            stream_behind_s=round(self.stream_behind, 1),
                             decode_steps=self.spotter.decode_steps,
                             hit_count=self.hit_count,
                             last_hit=self.last_hit,
                             last_tokens=self.spotter.last_tokens,
                         )
+                        emit_max = max(emit_max, time.monotonic() - emit_started)
         except Exception as error:
             self.error = str(error)
             emit("error", error=self.error)
             with self.condition:
                 self.condition.notify_all()
+
+    def _speech_waiting(self, cursor, threshold):
+        """Speech arrived after `cursor` and is not processed yet (it came in during an ASR pass)."""
+        with self.condition:
+            return any(rms >= threshold for seq, _, rms in self.frames if seq > cursor)
 
     def _finalize_utterance(self, chunks, silence):
         np = self.np
@@ -233,10 +359,10 @@ class AudioInput:
         if 0.0005 <= peak < 0.35:
             gain = min(45.0, 0.48 / peak)
             utterance = np.clip(utterance * gain, -1.0, 1.0)
-        return utterance, time.time() - silence * 0.1
+        return utterance, SpeechEnd(time.time() - silence * 0.1, time.monotonic() - silence * 0.1)
 
     def capture(self, timeout=15, *, use_wake_buffer=True, settings=None, on_partial=None, on_endpoint=None,
-                forced=False):
+                forced=False, pressed_at=None):
         """Record one utterance. ``forced`` (push-to-talk): the person has said they are talking, so
         the noise-adapted threshold is lowered and, if no speech start is found before the timeout,
         the last few seconds go to the recogniser anyway instead of being dropped as "empty"."""
@@ -252,12 +378,54 @@ class AudioInput:
         end_silence = round(settings["pause_seconds"] * 10)
         base_silence = end_silence
         max_speech_sec = settings["max_seconds"]
+        # A key press means the person's words start at the press: audio from before it (a command
+        # said once before pressing, then repeated) must not be prepended, or the sentence arrives
+        # twice. Keep only a short pre-roll so the first syllable is not clipped. pressed_at is the
+        # press on WSL's monotonic clock (same clock in the voice loop and here).
+        press_preroll = round(float(os.getenv("PROJECT_A_PTT_PREROLL_SECONDS", "0.3")) * 10)
+
+        def press_cursor(at):
+            behind = round(max(0.0, time.monotonic() - at) * 10)
+            return max(0, self.seq - behind - press_preroll)
         with self.condition:
             cursor = self.wake_seq if use_wake_buffer and time.monotonic() - self.wake_at < 2 else self.seq
             self.wake_at = 0
+            # Someone began talking during Jarvis's notice: start there (their first words are not lost).
+            noticed, self.notice_speech = getattr(self, "notice_speech", None), None
+            self.capture_echo = getattr(self, "wake_echo", "") if cursor != self.seq else ""
+            self.wake_echo = ""
+            if (noticed and not use_wake_buffer and time.monotonic() - noticed[1] < 30  # a notice lasts <= ~20 s
+                    and os.getenv("PROJECT_A_NOTICE_BUFFER", "0") != "0"):
+                cursor, self.capture_echo = min(cursor, noticed[0]), noticed[2]
+            fresh = cursor == self.seq  # starts now: not from a wake word, a notice or a key press
+            if forced and pressed_at is not None and 0 <= time.monotonic() - pressed_at <= 3:
+                cursor, fresh = press_cursor(pressed_at), False
+        # Jarvis just stopped talking: the loudspeaker's tail (player and room latency) would be
+        # recorded as the start of this utterance (laptop speakers, 2026-12-20). Start a moment later.
+        own_ended = getattr(self, "own_ended", 0.0)
+        if fresh and not forced and own_ended and time.monotonic() - own_ended < 6:
+            echo_wait = own_ended + float(os.getenv("PROJECT_A_ECHO_TAIL_SECONDS", "1.0")) - time.monotonic()
+            if echo_wait > 0:
+                time.sleep(echo_wait)
+            # ...and then until the microphone is actually quiet (the loudspeaker really stopped; the
+            # player's latency varies), for at most PROJECT_A_ECHO_QUIET_MAX_SECONDS more.
+            deadline = time.monotonic() + float(os.getenv("PROJECT_A_ECHO_QUIET_MAX_SECONDS", "2.0"))
+            while time.monotonic() < deadline:
+                with self.condition:
+                    last = [rms for _, _, rms in list(self.frames)[-3:]]
+                if len(last) == 3 and max(last) < self.effective_threshold():
+                    break
+                time.sleep(0.1)
+            with self.condition:
+                cursor = self.seq
         chunks, pre = [], deque(maxlen=3 + min_frames)
         heard = deque(maxlen=round(float(os.getenv("PROJECT_A_PTT_KEEP_SECONDS", "6")) * 10))
-        forced_factor = float(os.getenv("PROJECT_A_PTT_THRESHOLD_FACTOR", "0.6")) if forced else 1.0
+        factor = float(os.getenv("PROJECT_A_PTT_THRESHOLD_FACTOR", "0.6"))
+        window = float(os.getenv("PROJECT_A_PTT_WINDOW_SECONDS", "5"))
+        force_flag = getattr(self, "force_flag", None)
+        forced_since = time.monotonic() if forced else None
+        if forced and force_flag is not None:
+            force_flag.clear()  # this capture already is the push-to-talk one
         voiced = silence = 0
         frames_seen = 0
         max_rms = 0.0
@@ -266,12 +434,17 @@ class AudioInput:
         last_frame_at = started
         last_partial = 0.0
         partial_every = float(os.getenv("PROJECT_A_ASR_PARTIAL_SECONDS", "0.8"))
+        partial_gap = partial_every  # grows when a caption pass is slow, so captions don't hog the ASR
         # Pause after which a sentence that already parses as complete ends the recording early;
         # the full pause_seconds silence timer stays as the backstop for everything else.
         early_frames = max(2, round(float(os.getenv("PROJECT_A_EARLY_ENDPOINT_SECONDS", "0.4")) * 10))
         early_checked, last_loud_at = False, None
         hold_wanted = hold_used = False
         hold_frames = round(float(os.getenv("PROJECT_A_UNFINISHED_HOLD_SECONDS", "1.2")) * 10)
+        # A sentence the recogniser closed with 。？！ and that does not sound unfinished ends after
+        # this pause instead of the full pause_seconds (0 = off). The final pass still transcribes it all.
+        likely_frames = round(float(os.getenv("PROJECT_A_LIKELY_ENDPOINT_SECONDS", "1.0")) * 10)
+        likely_end = False
         stable_text, stable_since = None, None
         stable_seconds = float(os.getenv("PROJECT_A_STABLE_CAPTION_SECONDS", "2.4"))
 
@@ -284,26 +457,54 @@ class AudioInput:
 
         while True:
             now = time.monotonic()
+            if forced_since is None and force_flag is not None and force_flag.is_set():
+                force_flag.clear()  # one press counts for one capture
+                forced, forced_since = True, now  # pressed while this capture was already listening
+                # Start this capture over from just before the press: what was heard earlier (often
+                # the same command, said before the person reached for the key) is dropped.
+                at = getattr(self, "force_pressed_at", None)
+                self.force_pressed_at = None
+                if at is None or not 0 <= now - at <= 3:
+                    at = now
+                with self.condition:
+                    cursor = press_cursor(at)
+                chunks, pre = [], deque(maxlen=3 + min_frames)
+                heard.clear()
+                voiced = silence = 0
+                max_rms = 0.0
+                speech_started = last_loud_at = None
+                early_checked = hold_wanted = hold_used = likely_end = False
+                end_silence = base_silence
+                stable_text = stable_since = None
+                emit("listening")
+                continue
             if not chunks:
-                if now - started >= timeout:
+                if now - started >= timeout or (forced_since is not None and now - forced_since >= window):
                     break
                 if frames_seen == 0 and now - started >= 8.5:
                     raise RuntimeError(
-                        f"所選麥克風（{self.source}）超過 8 秒無音訊串流輸入，請改選「目前預設 · RDPSource（推薦）」或先執行麥克風測試"
+                        f"所選麥克風（{self.source}）超過 8 秒無音訊串流輸入，請改選「目前預設 · " + default_source_name() + "（推薦）」或先執行麥克風測試"
                     )
-            else:
-                # Hard wall-clock bounds guarantee we NEVER hang forever once recording starts.
-                if (speech_started and now - speech_started >= max_speech_sec) or (now - last_frame_at >= 2.0):
-                    utt, ended_at = self._finalize_utterance(chunks, silence)
-                    return utt, ended_at, round(max_rms, 6), frames_seen, info()
+            elif speech_started and now - speech_started >= max_speech_sec:
+                # Hard wall-clock bound: a recording never runs past max_seconds.
+                utt, ended_at = self._finalize_utterance(chunks, silence)
+                return utt, ended_at, round(max_rms, 6), frames_seen, info()
 
             with self.condition:
                 if self.error:
                     raise RuntimeError(self.error)
                 frames = [(seq, raw, rms) for seq, raw, rms in self.frames if seq > cursor]
-                if not frames:
+                # The audio stream itself stalled (no new frame for 2 s): end the recording rather
+                # than hang. Only when nothing is waiting: time spent in a slow live-caption pass is
+                # not a stall, and ending then dropped the sentence's last syllables (2026-12-19
+                # take 3: 「我的筆在哪裡」 -> 「我的筆。」 with 2 s ASR passes).
+                stalled = not frames and chunks and time.monotonic() - last_frame_at >= 2.0
+                if not frames and not stalled:
                     self.condition.wait(0.12)
                     continue
+            if stalled:
+                utt, ended_at = self._finalize_utterance(chunks, silence)
+                return utt, ended_at, round(max_rms, 6), frames_seen, info()
 
             for seq, raw, rms in frames:
                 cursor = seq
@@ -312,9 +513,9 @@ class AudioInput:
                 if rms > max_rms:
                     max_rms = rms
                 threshold = self.effective_threshold()
+                heard.append(raw)
                 if forced:
-                    threshold = max(self.floor_rms, threshold * forced_factor)
-                    heard.append(raw)
+                    threshold = max(self.floor_rms, threshold * factor)
                 loud = rms >= threshold
                 if not chunks:
                     pre.append(raw)
@@ -328,7 +529,7 @@ class AudioInput:
                 else:
                     chunks.append(raw)
                     if loud:
-                        silence, last_loud_at, early_checked = 0, last_frame_at, False
+                        silence, last_loud_at, early_checked, likely_end = 0, last_frame_at, False, False
                         end_silence, hold_wanted = base_silence, False  # the extra time was for that pause only
                     else:
                         silence += 1
@@ -338,25 +539,34 @@ class AudioInput:
                     if silence >= end_silence or len(chunks) - preroll >= max_speech_sec * 10:
                         utt, ended_at = self._finalize_utterance(chunks, silence)
                         return utt, ended_at, round(max_rms, 6), frames_seen, info()
+                    if (likely_end and likely_frames and silence >= likely_frames
+                            and not self._speech_waiting(cursor, threshold)):
+                        utt, ended_at = self._finalize_utterance(chunks, silence)
+                        return utt, ended_at, round(max_rms, 6), frames_seen, info()
                     if on_endpoint and not early_checked and silence >= early_frames:
                         early_checked = True
                         started_check = time.monotonic()
                         text = on_endpoint(self._finalize_utterance(chunks, 0)[0])
                         if isinstance(text, dict):
                             hold_wanted = bool(text.get("hold"))
+                            likely_end = bool(text.get("likely")) and not hold_wanted
                             text = text.get("complete")
-                        if text:
+                        if text and not self._speech_waiting(cursor, threshold):
+                            # (if the person went on talking during the check, keep recording)
                             utt, ended_at = self._finalize_utterance(chunks, silence)
                             return utt, ended_at, round(max_rms, 6), frames_seen, info(
                                 text, round((time.monotonic() - started_check) * 1000))
             if (on_partial and partial_every > 0 and chunks and silence < 3 and len(chunks) >= 8
-                    and time.monotonic() - last_partial >= partial_every):
+                    and time.monotonic() - last_partial >= partial_gap):
                 # Live captions: recognise what has been said so far. Frames keep buffering meanwhile.
+                caption_started = time.monotonic()
                 caption = on_partial(self._finalize_utterance(chunks, 0)[0])
                 last_partial = time.monotonic()
+                partial_gap = max(partial_every, 1.5 * (last_partial - caption_started))
                 # In steady noise the level never drops, but the words stop changing: end there.
                 if caption and caption == stable_text:
-                    if last_partial - stable_since >= stable_seconds:
+                    if last_partial - stable_since >= stable_seconds and not self._speech_waiting(
+                            cursor, self.effective_threshold()):
                         utt, ended_at = self._finalize_utterance(chunks, 0)
                         return utt, ended_at, round(max_rms, 6), frames_seen, info(caption, 0)
                 elif caption:
@@ -369,11 +579,88 @@ class AudioInput:
             return utt, ended_at, round(max_rms, 6), frames_seen, dict(info(), forced=True)
         return None, None, round(max_rms, 6), frames_seen, {}
 
-    def barge_monitor(self, commands, spoken, transcribe, echo_seconds=None):
+    def wake_monitor(self, commands, transcribe, window=1.6, step=0.45, rearm_seconds=2.5):
+        """Listen for the name (see _wake_checks). After a wake (by the spotter or the recogniser) the
+        voice loop answers at once with its next command; if it does not (the wake was ignored),
+        listening for the name is switched on again here instead of staying deaf until a key press."""
+        while commands.empty():
+            self._wake_checks(commands, transcribe, window, step)
+            deadline = time.monotonic() + rearm_seconds
+            while commands.empty() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not commands.empty():
+                return
+            with self.kws_lock:
+                self.enabled = True
+                self.spotter.reset()
+            emit("warning", error="喚醒沒有被接手，重新開始聽喚醒詞")
+
+    def _wake_checks(self, commands, transcribe, window=1.6, step=0.45):
+        """While waiting for the wake word: the recogniser checks the last ``window`` s of voiced sound
+        every ``step`` s for the name (it hears 「Jarvis」 far more reliably than the small spotter,
+        which keeps running too). On a hit the capture starts just before that window, so a command
+        said in the same breath is kept. Returns when a command arrives or the wake word was heard."""
+        np = self.np
+        frames = round(window * 10)
+        last_check = last_found = 0.0
+        # call (default): the name used as a call, or heard in two consecutive checks; 2: two consecutive
+        # checks only; 1: any check that hears it. 2026-12-19 corpus, clean / babble / false wakes in
+        # 6 min babble: call 89/89, 68/89, 0; 2: 87/89, 46/89, 0; 1: 89/89, 75/89, 1.
+        mode = os.getenv("PROJECT_A_ASR_WAKE_CONFIRM", "call")
+        debug = os.getenv("PROJECT_A_WAKE_DEBUG", "").strip()  # <file>: one line per check (off by default)
+        while commands.empty():
+            with self.condition:
+                if self.error:
+                    raise RuntimeError(self.error)
+                self.condition.wait(0.1)
+                recent = list(self.frames)[-frames:]
+            if not self.enabled:
+                return  # the spotter woke first (or wake was switched off)
+            if len(recent) < 6 or time.monotonic() - last_check < step:
+                continue
+            # Same level that starts a recording (the stop-word monitor's 1.5x margin is for Jarvis's
+            # own echo; nothing plays while waiting for the name, and in a noisy room 1.5x hid it).
+            if max(rms for _, _, rms in recent[-6:]) < self.effective_threshold():
+                continue
+            last_check = time.monotonic()
+            samples = np.frombuffer(b"".join(raw for _, raw, _ in recent), dtype="<i2").astype(np.float32) / 32768.0
+            peak = float(np.max(np.abs(samples)))
+            if 0.0005 <= peak < 0.35:
+                samples = np.clip(samples * min(45.0, 0.48 / peak), -1.0, 1.0)
+            asked = time.monotonic()
+            text = transcribe(samples)
+            name = WAKE_TEXT.search(text or "")
+            if debug:
+                with open(debug, "a", encoding="utf-8") as log:
+                    log.write(json.dumps(dict(mono=round(asked, 2), ms=round((time.monotonic() - asked) * 1000),
+                                              seq=recent[-1][0], text=text), ensure_ascii=False) + "\n")
+            twice = bool(name) and bool(last_found) and last_check - last_found <= step * 1.8
+            called = bool(name) and bool(WAKE_CALL.search((text or "").strip()))
+            if name and not (mode == "1" or twice or (mode != "2" and called)):
+                last_found = last_check  # heard once, not as a call: wait for the next check
+                continue
+            last_found = last_check if name else 0.0
+            if name:
+                with self.kws_lock:
+                    if not self.enabled:
+                        return  # the spotter already woke for this
+                    self.enabled = False
+                with self.condition:
+                    self.wake_seq = max(0, recent[0][0] - 1 - 3)  # 0.3 s before the window: the whole name
+                    self.wake_at = time.monotonic()
+                self.last_hit = time.time()
+                self.hit_count += 1
+                emit("wake", keyword=self.spotter.keyword, source="asr", text=text[:40])
+                return
+
+    def barge_monitor(self, commands, spoken, transcribe, echo_seconds=None, notice=False):
         """While Jarvis talks or the arm moves, listen only for stop words.
 
         Every ~0.45 s the last 1.2 s of sound is transcribed; a stop word that is not part of what
         Jarvis itself is saying emits ``barge_stop``. Returns as soon as another command arrives.
+        During a notice (``notice``) the name also counts (``barge_word`` command "wake", the next
+        capture starts where it was said), and other speech that is not Jarvis's own echo is
+        remembered so the next capture starts there instead of losing it.
         """
         np = self.np
         own = normalise(spoken or "")
@@ -382,12 +669,13 @@ class AudioInput:
         with self.condition:
             start = self.seq
         last_check, last_fire = 0.0, {}
+        keep = 16 if notice else 12  # during a notice: 1.6 s, so the whole name fits in one window
         while commands.empty():
             with self.condition:
                 if self.error:
                     raise RuntimeError(self.error)
                 self.condition.wait(0.1)
-                recent = [(seq, raw, rms) for seq, raw, rms in self.frames if seq > start][-12:]
+                recent = [(seq, raw, rms) for seq, raw, rms in self.frames if seq > start][-keep:]
             if len(recent) < 4 or time.monotonic() - last_check < 0.45:
                 continue
             last_check = time.monotonic()
@@ -397,8 +685,25 @@ class AudioInput:
             peak = float(np.max(np.abs(samples)))
             if 0.0005 <= peak < 0.35:
                 samples = np.clip(samples * min(45.0, 0.48 / peak), -1.0, 1.0)
-            text = normalise(transcribe(samples))
+            raw_text = transcribe(samples)
+            text = normalise(raw_text)
             emit("barge_heard", text=text)
+            if notice and raw_text:
+                name = WAKE_CALL.search(raw_text.strip())  # the name used as a call, not inside a sentence
+                if name and name.group(1).lower() not in own.lower() and time.monotonic() - last_fire.get("wake", 0) > 3:
+                    last_fire["wake"] = time.monotonic()
+                    with self.condition:
+                        self.wake_seq, self.wake_at = recent[0][0] - 1, time.monotonic()
+                        start = self.seq
+                    self.notice_speech, self.wake_echo = None, own  # the capture drops the notice's echo
+                    emit("barge_word", command="wake", word=name.group(1), text=text)
+                    continue
+                letters = len(_letters(text))
+                if getattr(self, "notice_speech", None) is None and letters * (1 - echo_share(text, own)) >= 3:
+                    # (at least three characters that are not the notice itself; 0.8 s earlier than
+                    # this window, so the first syllables are kept)
+                    self.notice_speech = (max(0, recent[0][0] - 1 - 8), time.monotonic(), own)
+                    emit("notice_speech", text=text)
             if own_until is not None and time.monotonic() > own_until:
                 own = ""
             for kind, pattern in CONTROL_WORDS:
@@ -448,6 +753,27 @@ def main():
 
     def read_commands():
         for raw in sys.stdin:
+            if '"op": "force"' in raw:  # push-to-talk during a capture: handled at once, not queued
+                if audio_input is not None:
+                    try:
+                        pressed = json.loads(raw).get("pressed_at")
+                    except (ValueError, AttributeError):
+                        pressed = None
+                    audio_input.force_pressed_at = (float(pressed) if isinstance(pressed, (int, float))
+                                                    and not isinstance(pressed, bool) else None)
+                    audio_input.force_flag.set()
+                continue
+            if '"op": "threshold"' in raw:  # new wake threshold, applied at once (also before the mic opens)
+                try:
+                    value = float(json.loads(raw)["value"])
+                    if not 0.01 <= value <= 0.99:
+                        raise ValueError(value)
+                    os.environ["PROJECT_A_WAKE_THRESHOLD"] = str(value)
+                    if audio_input is not None:
+                        audio_input.set_wake_threshold(value)
+                except Exception as error:
+                    emit("warning", error="喚醒門檻設定失敗：" + str(error)[:80])
+                continue
             commands.put(raw)
         commands.put(None)
     threading.Thread(target=read_commands, daemon=True).start()
@@ -457,6 +783,18 @@ def main():
             text = model.transcribe(audio=(samples, 16000), context=ASR_CONTEXT, language="Chinese")[0].text.strip()
         text = to_traditional(text) if text else ""
         return "" if context_echo(text) else text
+
+    def recognise_short(samples):
+        """For the 1.2-1.6 s wake and stop-word checks: at most 40 tokens, so noise the recogniser
+        turns into a long made-up text costs 0.3 s instead of 3 s (seen in the 2026-12-20 dry run)."""
+        limit = getattr(model, "max_new_tokens", None)
+        try:
+            if limit is not None:
+                model.max_new_tokens = 40
+            return recognise(samples)
+        finally:
+            if limit is not None:
+                model.max_new_tokens = limit
     emit("ready", device=device, model=os.getenv("PROJECT_A_ASR_MODEL", "Qwen/Qwen3-ASR-0.6B"))
     try:
         while True:
@@ -480,11 +818,19 @@ def main():
                     emit("wake_ready")
                 if command.get("op") == "wake":
                     audio_input.enable_wake(bool(command.get("enabled")))
+                    # On a CPU-only PC one check takes ~2 s (Ryzen 9, 8 threads, 2026-12-20): wake would lag
+                    # and the recogniser would run flat out whenever people talk, so there it is off unless
+                    # PROJECT_A_ASR_WAKE=1; the small spotter and the key still wake Jarvis.
+                    if command.get("enabled") and os.getenv(
+                            "PROJECT_A_ASR_WAKE", "1" if str(device).startswith("cuda") else "0") != "0":
+                        audio_input.wake_monitor(commands, recognise_short)
                     continue
                 if command.get("op") == "barge":
+                    if command.get("spoken"):
+                        audio_input.note_own(command["spoken"], command.get("echo_seconds") is not None)
                     if command.get("enabled"):
-                        audio_input.barge_monitor(commands, command.get("spoken", ""), recognise,
-                                                  command.get("echo_seconds"))
+                        audio_input.barge_monitor(commands, command.get("spoken", ""), recognise_short,
+                                                  command.get("echo_seconds"), bool(command.get("notice")))
                     continue
                 if command.get("op") != "listen":
                     raise ValueError("未知音訊指令")
@@ -514,7 +860,10 @@ def main():
                             emit("partial", text=text)
                         if text and complete_sentence(text, parsers, classify):
                             return text
-                        return dict(complete=None, hold=bool(text) and unfinished_sentence(text))
+                        unfinished = bool(text) and unfinished_sentence(text)
+                        core = re.sub(r"\s+", "", normalise(text or ""))
+                        return dict(complete=None, hold=unfinished,
+                                    likely=not unfinished and len(core) >= 7 and bool(SENTENCE_FINAL.search(core)))
                     samples, speech_ended_at, max_rms, frames_seen, timing = audio_input.capture(
                         float(command.get("timeout", 15)),
                         use_wake_buffer=command.get("use_wake_buffer", True),
@@ -522,6 +871,8 @@ def main():
                         on_partial=partial if command.get("partial", True) else None,
                         on_endpoint=endpoint if command.get("early_endpoint", True) else None,
                         forced=bool(command.get("forced")),
+                        pressed_at=command.get("pressed_at") if isinstance(command.get("pressed_at"), (int, float))
+                        else None,
                     )
                     if samples is None:
                         emit(
@@ -545,6 +896,16 @@ def main():
                         text = model.transcribe(audio=audio, context=ASR_CONTEXT, language="Chinese")[0].text.strip()
                     text = to_traditional(text)
                     asr_ms = round((time.monotonic() - before) * 1000)
+                own_echo = getattr(audio_input, "capture_echo", "") if audio_input is not None else ""
+                if text and own_echo:  # started during a notice: drop Jarvis's own words heard back
+                    text = strip_echo(text, own_echo)
+                if text and audio_input is not None and os.getenv("PROJECT_A_OWN_ECHO_FILTER", "1") != "0":
+                    # Jarvis's own last sentences heard back through the loudspeaker are not a request.
+                    recent_own = audio_input.recent_own(float(os.getenv("PROJECT_A_OWN_ECHO_SECONDS", "20")))
+                    kept = strip_own_echo(text, recent_own) if recent_own else text
+                    if kept != text:
+                        print(f"[own_echo] dropped {text[:60]!r} kept {kept[:60]!r}", file=sys.stderr, flush=True)
+                        text = kept
                 if text and context_echo(text):
                     # The recogniser repeated its own prompt (noise, no speech): nothing was said.
                     emit("empty", max_rms=None, reason="context_echo", dropped=text[:60],
@@ -554,6 +915,7 @@ def main():
                     "transcript" if text else "empty",
                     text=text,
                     speech_ended_at=speech_ended_at,
+                    speech_ended_mono=getattr(speech_ended_at, "mono", None),
                     duration_ms=asr_ms,
                     asr_ms=asr_ms,
                     endpoint_ms=timing.get("endpoint_ms"),

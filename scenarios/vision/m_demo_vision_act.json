@@ -1,0 +1,38 @@
+{
+  "name": "m_demo_vision_act",
+  "description": "demo 第 6–9 句的桌面狀態（筆與員工B的立可帶在桌上）：放一樣新東西 → 看一下桌上有什麼 → 它叫剪刀（無模型時）→ 清理桌面，中途停／繼續。只用雙生相機，不需網路或 fixture；有金鑰時第 6 句會直接說出名字（1 次 Gemini）",
+  "steps": [
+    {"say": "把我的筆拿到桌面", "speaker": "U_A", "timeout": 60, "expect": {"objects": {"P01": {"location": "Workbrench"}}}},
+    {"say": "把我的立可帶拿到桌面", "speaker": "U_B", "timeout": 60, "expect": {"objects": {"CT01": {"location": "Workbrench"}}}},
+    {"desk": {"drop": "剪刀"}},
+    {
+      "say": "Jarvis，看一下桌上有什麼",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {
+        "reply": "我看到一樣新東西",
+        "events": [{"kind": "vision_result", "mode": "local", "known": 2, "new": 1}]
+      }
+    },
+    {
+      "say": "它叫剪刀",
+      "speaker": "U_A",
+      "timeout": 30,
+      "expect": {"allow_error": true, "objects": {"N01": {"name": "剪刀", "owner": "U_A", "home_location": "A2"}}}
+    },
+    {
+      "say": "清理桌面",
+      "speaker": "U_A",
+      "timeout": 150,
+      "expect": {
+        "reply": "剪刀放回 A2、筆放回 A1。桌上還有員工B的立可帶，我沒有動。",
+        "reply_not": "不認得|找到了",
+        "events": ["arm_dispatch", {"kind": "vision_result", "mode": "tidy_look", "known": 3, "new": 0, "gemini_calls": 0}],
+        "objects": {"N01": {"location": "A2"}, "P01": {"location": "A1"}, "CT01": {"location": "Workbrench"}},
+        "arm_objects": {"N01": "A2", "P01": "A1", "CT01": "Workbrench"},
+        "settle": 20
+      }
+    }
+  ],
+  "requires_llm": false
+}

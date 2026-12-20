@@ -1,0 +1,35 @@
+{
+  "name": "j_desk_register",
+  "description": "A 登記新東西（本地視覺，說出名字 → 0 次 Gemini）→ 下一句把它收進自己的空收納格",
+  "steps": [
+    {"desk": {"drop": "剪刀"}},
+    {
+      "say": "把桌上的新東西登記起來，它叫剪刀",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {
+        "reply": "我看到一樣新東西：剪刀，已經登記成你的，收在 A2。",
+        "events": [{"kind": "vision_result", "mode": "local", "gemini_calls": 0}, "object_registered"],
+        "objects": {"N01": {"name": "剪刀", "owner": "U_A", "location": "Workbrench", "home_location": "A2"}}
+      }
+    },
+    {
+      "say": "把剪刀放回原位",
+      "speaker": "U_A",
+      "timeout": 90,
+      "expect": {
+        "events": ["arm_dispatch"],
+        "reply": "剪刀",
+        "objects": {"N01": {"location": "A2"}},
+        "arm_objects": {"N01": "A2"}
+      }
+    },
+    {
+      "say": "把桌上的新東西登記起來",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {"reply": "我看了桌面，沒有發現新的東西。", "events": [{"kind": "vision_result", "gemini_calls": 0}]}
+    }
+  ],
+  "requires_llm": false
+}

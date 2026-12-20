@@ -17,6 +17,8 @@ from std_msgs.msg import String
 
 from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC
 from project_a_llm.arm_sim_core import ArmSimulator, PREFIX, ProtocolError
+from project_a_llm import desk_local
+from project_a_llm.twin_desk import TwinDesk
 
 CAMERA_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 
@@ -59,6 +61,18 @@ def deliver_sim_photo(path=None, port=None, opener=None):
         return dict(delivered=False, size=len(image), reason=f"chat node did not accept the image: {error}")
 
 
+def deliver_twin_photo(image, port=None, opener=None):
+    """Post the twin desk camera's rendered PNG to the chat node (source "arm_sim_twin")."""
+    port = port or int(os.getenv("PROJECT_A_CHAT_PORT") or os.getenv("CHAT_PORT") or stack_chat_port() or 8767)
+    request = Request(f"http://127.0.0.1:{port}/api/camera", data=image, method="POST",
+                      headers={"Content-Type": "image/png", "X-Camera-Source": "arm_sim_twin"})
+    try:
+        with (opener or build_opener(ProxyHandler({}))).open(request, timeout=4) as response:
+            return dict(delivered=response.status == 200, size=len(image), port=port, source="arm_sim_twin")
+    except OSError as error:
+        return dict(delivered=False, size=len(image), reason=f"chat node did not accept the image: {error}")
+
+
 class ArmSimNode(Node):
     def __init__(self):
         super().__init__("workbench_arm_sim")
@@ -69,8 +83,8 @@ class ArmSimNode(Node):
         self.state_pub = self.create_publisher(String, PREFIX + "/state",
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.camera_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="sim_camera")
-        self.engine = ArmSimulator(self.publish_event,
-                                   camera=lambda request: self.camera_pool.submit(deliver_sim_photo))
+        self.desk = TwinDesk()
+        self.engine = ArmSimulator(self.publish_event, camera=self.take_photo)
         self.latest_snapshot = None
         self.legacy = OrderedDict()
         self.create_subscription(String, PREFIX + "/command", lambda m: self.receive(m, False), 10)
@@ -81,6 +95,41 @@ class ArmSimNode(Node):
             self.create_subscription(String, "/project_a/arm/command", self.receive_legacy, 10)
         self.create_timer(0.02, self.tick)
         self.create_timer(0.1, self.publish_state)
+
+    def take_photo(self, request):
+        """A configured picture file wins (scenarios); otherwise the twin desk camera renders the world."""
+        if os.getenv("PROJECT_A_SIM_CAMERA_IMAGE", "").strip() or not desk_local.available():
+            return self.camera_pool.submit(deliver_sim_photo)
+        with self.lock:
+            self.desk.sync(self.engine.objects)
+            image = self.desk.render()
+        return self.camera_pool.submit(deliver_twin_photo, image)
+
+    def mirror_strangers(self):
+        """The arm's own store scan reports unregistered desk objects too (same list as the camera's)."""
+        self.engine.unknown_worktop_objects = [
+            {"label": s["label"] or s["id"], "location": "Workbrench"} for s in self.desk.strangers]
+
+    def desk_action(self, data):
+        if "drop" in data:
+            spec = data["drop"] if isinstance(data["drop"], dict) else {"label": str(data["drop"])}
+            stranger = self.desk.drop(spec.get("label", ""), spec.get("look"), spec.get("x_mm"), spec.get("y_mm"),
+                                      spec.get("yaw_deg"))
+            if stranger is None:
+                raise ValueError("desk is full")
+            self.mirror_strangers()
+            return dict(ok=True, dropped=stranger)
+        if "scatter" in data:
+            if self.engine.active or self.engine.held_object:
+                raise ValueError("scatter only while the arm is idle with an empty gripper")
+            moved = self.desk.scatter(self.engine.objects, [str(o) for o in data["scatter"]][:12])
+            self.engine.world_used = True
+            return dict(ok=True, scattered=moved)
+        if data.get("clear"):
+            self.desk.clear()
+            self.mirror_strangers()
+            return dict(ok=True)
+        raise ValueError("desk action must be drop, scatter or clear")
 
     def publish_event(self, event):
         self.events_pub.publish(String(data=json.dumps(event, ensure_ascii=False)))
@@ -104,7 +153,11 @@ class ArmSimNode(Node):
                     self.engine.reset_world(objects)
                 else:
                     # Newly registered items (e.g. from a desk photo) appear where the DB says.
-                    self.engine.adopt_objects(data["objects"])
+                    added = self.engine.adopt_objects(data["objects"])
+                    names = {o["object_id"]: o.get("name", "") for o in data["objects"]}
+                    for oid in added:
+                        if self.engine.objects.get(oid) == "Workbrench" and self.desk.claim(oid, names.get(oid)):
+                            self.mirror_strangers()
         except (ValueError, TypeError, KeyError) as error:
             self.get_logger().warning("World snapshot not imported: " + str(error))
 
@@ -154,6 +207,7 @@ class ArmSimNode(Node):
     def tick(self):
         with self.lock:
             self.engine.tick()
+            self.desk.sync(self.engine.objects)
 
     def publish_state(self):
         with self.lock:
@@ -161,7 +215,7 @@ class ArmSimNode(Node):
 
     def snapshot(self):
         with self.lock:
-            return dict(**self.engine.snapshot(), events=list(self.engine.events),
+            return dict(**self.engine.snapshot(), events=list(self.engine.events), desk=self.desk.snapshot(),
                         accept_legacy=self.accept_legacy, snapshot_available=self.latest_snapshot is not None)
 
 
@@ -193,6 +247,10 @@ def make_server(node):
                 return self.respond(200, page, "text/html; charset=utf-8")
             if path == "/api/state":
                 return self.respond(200, node.snapshot())
+            if path == "/api/desk/photo" and desk_local.available():
+                with node.lock:
+                    node.desk.sync(node.engine.objects)
+                    return self.respond(200, node.desk.render(), "image/png")
             self.respond(404, {"error": "Not found"})
 
         def do_POST(self):
@@ -217,7 +275,11 @@ def make_server(node):
                         if data["source"] == "snapshot" and node.latest_snapshot is None:
                             raise ValueError("No workbench snapshot received")
                         node.engine.reset_world(node.latest_snapshot if data["source"] == "snapshot" else None)
+                        node.desk.clear()
+                        node.mirror_strangers()
                         return self.respond(200, {"ok": True})
+                    if self.path == "/api/desk":
+                        return self.respond(200, node.desk_action(data))
                 self.respond(404, {"error": "Not found"})
             except (ValueError, TypeError) as error:
                 self.respond(400, dict(error=str(error), code=getattr(error, "code", "INVALID_REQUEST")))

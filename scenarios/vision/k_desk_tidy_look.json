@@ -1,0 +1,30 @@
+{
+  "name": "k_desk_tidy_look",
+  "description": "B 亂桌面整理：先看桌面（0 次 Gemini），資料庫跟著相機更正，只收發話者自己的東西，詢問不認得的東西。需以 PROJECT_A_TIDY_LOOK=on 啟動（或手臂回報 perception verify/areas）",
+  "steps": [
+    {"desk": {"scatter": ["P01", "E01", "CT01"]}},
+    {"desk": {"drop": "膠帶"}},
+    {
+      "say": "清理桌面",
+      "speaker": "U_A",
+      "timeout": 150,
+      "expect": {
+        "reply": "不在原本的位置，我在桌面找到了。.*桌上還有員工B的立可帶，我沒有動。桌上還有一樣我不認得的東西，要登記成你的嗎？",
+        "events": ["arm_dispatch", {"kind": "vision_result", "gemini_calls": 0}],
+        "objects": {"P01": {"location": "A1"}, "E01": {"location": "A4"}, "CT01": {"location": "Workbrench"}},
+        "arm_objects": {"P01": "A1", "E01": "A4", "CT01": "Workbrench"},
+        "settle": 20
+      }
+    },
+    {
+      "say": "把桌上的新東西登記起來，它叫膠帶",
+      "speaker": "U_A",
+      "timeout": 60,
+      "expect": {
+        "reply": "我看到一樣新東西：膠帶，已經登記成你的，收在 A2。",
+        "objects": {"N01": {"name": "膠帶", "owner": "U_A", "home_location": "A2"}}
+      }
+    }
+  ],
+  "requires_llm": false
+}

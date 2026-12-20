@@ -167,6 +167,32 @@ def test_deny_creates_no_grant():
     assert broker.pending_for("U_A") == []
 
 
+def test_countdown_to_escalation_stands_still_while_the_floor_is_busy():
+    """Jarvis still speaking the question, or the owner's answer in flight, is not silence."""
+    notifier = MockNotifier()
+    broker, clock = make(notifier)
+    broker.heard("U_A")
+    [request] = broker.request_access("U_B", PICK, "", [PEN])
+    assert broker.tick(hold_voice=True) == []
+    for _ in range(20):  # 30 s during which Jarvis talks and the owner's reply is recognised
+        clock.now += 1.5
+        assert broker.tick(hold_voice=True) == []
+    assert not notifier.outbox and request["id"] in broker.requests
+    clock.now += 19  # the floor is free: the usual 20 s of real silence now counts
+    assert broker.tick() == []
+    clock.now += 2
+    [event] = broker.tick()
+    assert event["kind"] == "escalated" and len(notifier.outbox) == 1
+    # A long gap between ticks is never credited as more than 5 s of pause.
+    broker2, clock2 = make(MockNotifier())
+    broker2.heard("U_A")
+    broker2.request_access("U_B", PICK, "", [PEN])
+    broker2.tick()
+    clock2.now += 60
+    [event] = broker2.tick(hold_voice=True)
+    assert event["kind"] == "escalated"
+
+
 def test_tick_escalates_unanswered_voice_question():
     notifier = MockNotifier()
     broker, clock = make(notifier)

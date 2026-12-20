@@ -19,13 +19,15 @@ from workbench_interfaces.srv import Inventory
 from project_a_llm.chat_core import COORDINATOR_ACTIONS, Ollama, Rejected, ROBOT_CONTROL_ACTIONS, TOOLS, run_turn
 from project_a_llm.chat_core import arm_error_text
 from project_a_llm import desk_scan as scan
+from project_a_llm import desk_act
 from project_a_llm.coordinator import (
     Coordinator, GATED_ACTIONS, MockNotifier, classify_reply, notifier_from_env)
 from project_a_llm.llm_gemini import PRIVATE_PARTS, build_model, load_env, save_env
 from project_a_llm.chat_identity import DEFAULT_ASSISTANT_NAME, correct_self_introduction
 from project_a_llm import voice_capture
+from project_a_llm import demo_cues
 from project_a_llm.chat_voice import VoiceLoop
-from project_a_llm.speaker_identity import DIRECTION_TOPIC, RECOGNITION_TOPIC, IdentityCache, TOPIC
+from project_a_llm.speaker_identity import DIRECTION_TOPIC, RECOGNITION_TOPIC, IdentityCache, TOPIC, with_clock_age
 from project_a_llm.inventory import robot_control_command, self_delivery_item, traditional
 from project_a_llm.workbench_layout import (
     DELIVERY_GROUP, DELIVERY_LOCATIONS, RETIRED_USER_ID, apply_observed_delivery, delivery_mentions,
@@ -74,6 +76,9 @@ class ChatNode(Node):
         # Desk photos from the robot camera (POST /api/camera) and the one-time planar calibration.
         self.camera_inbox = scan.make_inbox()
         self.calibration = scan.CalibrationCache()
+        self.desk_pending = {}  # actor -> the object seen while asking 「它叫什麼」 (registration follow-up)
+        self.desk_offers = {}  # actor -> when a tidy offered to register an unknown desk object
+        self.arm_offers = {}  # actor -> {kind: retry|find, args, object_id, name, at} after a failed carry
         self.create_subscription(String, "/project_a/agent/input", self.receive, 10)
         threading.Thread(target=self.coordinator_loop, daemon=True).start()
         if self.cloud_model:
@@ -92,10 +97,30 @@ class ChatNode(Node):
         while rclpy.ok():
             time.sleep(1.5)
             try:
-                for event in self.coordinator.tick():
+                for event in self.coordinator.tick(hold_voice=self.voice_floor_busy()):
                     self.handle_coordinator_event(event)
             except Exception as error:  # keep the broker alive; a failed poll is retried
                 self.get_logger().warning("Coordinator: " + str(error))
+
+    def voice_floor_busy(self):
+        """True while a present owner could not be answering a spoken question: a turn is being
+        processed, Jarvis is speaking, or a sentence is being recorded or recognised."""
+        try:
+            with self.lock:
+                if any(session.get("busy") for session in self.sessions.values()):
+                    return True
+            return bool(self.voice.floor_busy())  # the voice loop knows its own phases and playback
+        except Exception:  # a status glitch must never stop the coordinator timers
+            return False
+
+    def request_pending(self, request_id):
+        """Is this borrow request still waiting for the owner? (Stale notices are not spoken.)"""
+        try:
+            with self.coordinator.lock:
+                request = self.coordinator.requests.get(request_id)
+                return bool(request and request["state"] == "pending")
+        except Exception:
+            return True
 
     def discord_settings(self, data=None):
         """Status of, or one change to, the Discord notifier. The token is never returned."""
@@ -203,10 +228,28 @@ class ChatNode(Node):
             self.legacy_sessions.clear()
             self.recent_inputs.clear()
             self.camera_inbox = scan.make_inbox()  # a rehearsal never reuses the previous desk photo
+            self.desk_pending = {}
+            self.desk_offers = {}
+            self.arm_offers = {}
         return dict(ok=True)
 
-    def announce(self, text, sid="", kind="announcement", **fields):
-        """A robot-initiated message: shown on the monitor and spoken when voice is active."""
+    def operator_override(self, request_id, decision):
+        """Guarded cue-page key: the operator records the absent owner's answer by hand.
+
+        Only for when the messaging channel failed. Never posts anything to Discord; the request is
+        stored as decided by "operator" and then finished exactly like a remote reply.
+        """
+        request = self.coordinator.override(request_id, decision)
+        self.get_logger().warning(f"Manual override by operator: {request_id} -> {request['state']}")
+        self.handle_coordinator_event(dict(kind="remote_decision", request=request))
+        return dict(ok=True, request=request)
+
+    def announce(self, text, sid="", kind="announcement", still_valid=None, **fields):
+        """A robot-initiated message: shown on the monitor and spoken when voice is active.
+
+        still_valid: checked again just before a queued message is spoken; a notice that events
+        have overtaken (the owner answered meanwhile) is then dropped instead of said late.
+        """
         entry = dict(timestamp=time.time(), text=text, kind=kind, **fields)
         self.announcements.append(entry)
         with self.lock:
@@ -220,7 +263,13 @@ class ChatNode(Node):
                 session["events"].append(event)
                 if rclpy.ok():
                     self.trace.publish(String(data=json.dumps(event, ensure_ascii=False)))
-        self.voice.announce(text)
+        if still_valid is None:
+            self.voice.announce(text)
+            return
+        try:
+            self.voice.announce(text, valid=still_valid)
+        except TypeError:  # a voice loop without the validity hook: say it as before
+            self.voice.announce(text)
 
     def remember_notice(self, sid, user_id, note, text):
         """Keep a robot-initiated message in that user's own conversation memory."""
@@ -245,7 +294,8 @@ class ChatNode(Node):
             text = (f"{owner}沒有回應，我改傳訊息問他，{requester}請稍等。" if sent
                     else f"{owner}沒有回應，我也暫時聯絡不上他，{requester}請稍後再試。")
             self.announce(text, request["sid"], request_id=request["id"],
-                          requester=request["requester"], owner=request["owner"])
+                          requester=request["requester"], owner=request["owner"],
+                          still_valid=lambda request_id=request["id"]: self.request_pending(request_id))
         elif kind == "expired":
             self.announce(f"{requester}，{owner}一直沒有回覆借用{items}的請求，這次先取消。",
                           request["sid"], request_id=request["id"],
@@ -339,8 +389,11 @@ class ChatNode(Node):
             receipt = self.execute_granted(request, tid, emit)
         finally:
             self.capacity.release()
-        done = receipt.get("execution") in ("completed", "simulated", "simulated_completed", "noop")
+        # Never announce success for a carry the arm failed or the camera did not confirm (desk_act).
+        done = (receipt.get("execution") in ("completed", "simulated", "simulated_completed", "noop")
+                and not receipt.get("failure_say"))
         text = (f"{requester}，{items}已經幫你拿好了，用完記得還給{owner}。" if done else
+                f"{requester}，{owner}同意了，但{receipt['failure_say']}" if receipt.get("failure_say") else
                 f"{requester}，{owner}同意了，但搬運{items}沒有完成："
                 f"{receipt.get('error') or receipt.get('clarification') or receipt.get('execution')}。")
         self.remember_notice(sid, request["requester"],
@@ -396,7 +449,8 @@ class ChatNode(Node):
         opening = f"好的，謝謝{owner_name}，我現在把{items}拿給{requester}。"
         emit("delta", field="content", text=opening)  # spoken at once, while the arm starts moving
         receipt = self.execute_granted(request, turn_id, emit)
-        done = receipt.get("execution") in ("completed", "simulated", "simulated_completed", "noop")
+        done = (receipt.get("execution") in ("completed", "simulated", "simulated_completed", "noop")
+                and not receipt.get("failure_say"))  # failed or camera-unconfirmed carry: never "已經拿給"
         self.remember_notice(
             request["sid"], request["requester"],
             f"{self.coordinator.name(actor)}當面同意出借{items}；系統已代為執行原本的搬運，結果：{receipt.get('execution')}。",
@@ -413,13 +467,17 @@ class ChatNode(Node):
             closing = f"{items}已經拿給{requester}了。"
             emit("delta", field="content", text=closing)
             result["say"] = result["spoken"] = opening + closing
+        elif receipt.get("failure_say"):
+            emit("delta", field="content", text=receipt["failure_say"])
+            result["failure_say"] = receipt["failure_say"]
+            result["say"] = result["spoken"] = opening + receipt["failure_say"]
         return result
 
-    def speaker_context(self, speech_ended_at=None):
+    def speaker_context(self, speech_ended_at=None, speech_ended_mono=None):
         source = self.get_parameter('speaker_source').value
         if source == 'manual':
             return None
-        context = self.speaker_identity.snapshot(speech_ended_at=speech_ended_at,
+        context = self.speaker_identity.snapshot(speech_ended_at=speech_ended_at, speech_ended_mono=speech_ended_mono,
                                                  source=None if source == 'auto' else source,
                                                  require_live_match=True)
         # Per-profile similarities are for monitoring, not model input.
@@ -488,7 +546,7 @@ class ChatNode(Node):
                 return
             session["seq"] += 1
             event = dict(seq=session["seq"], timestamp=time.time(), session_id=sid,
-                         kind="voice_" + phase, **fields)
+                         kind="voice_" + phase, mono=round(time.monotonic(), 3), **fields)
             session["events"].append(event)
             self.trace.publish(String(data=json.dumps(event, ensure_ascii=False)))
 
@@ -544,7 +602,7 @@ class ChatNode(Node):
             else:
                 session["seq"] += 1
                 event = dict(seq=session["seq"], timestamp=time.time(), session_id=sid,
-                             turn_id=tid, kind=kind, **fields)
+                             turn_id=tid, kind=kind, mono=round(time.monotonic(), 3), **fields)
                 session["events"].append(event)
                 if rclpy.ok():
                     self.trace.publish(String(data=json.dumps(event, ensure_ascii=False)))
@@ -588,8 +646,12 @@ class ChatNode(Node):
             receipt = self.decide_request(args, actor, turn_id, emit_fn)
             emit_fn("action_result", action=action_name, result=receipt)
             return receipt
+        if action_name == "desk_scan" and args.get("location") == "find":
+            receipt = self.desk_find(actor, turn_id, emit_fn, args.get("item", ""))
+            emit_fn("action_result", action=action_name, result=receipt)
+            return receipt
         if action_name == "desk_scan":
-            receipt = self.desk_scan(actor, turn_id, emit_fn)
+            receipt = self.desk_scan(actor, turn_id, emit_fn, args.get("item", ""))
             emit_fn("action_result", action=action_name, result=receipt)
             return receipt
         args = {key: args.get(key, "") for key in ("action", "item", "location", "person")}
@@ -663,6 +725,10 @@ class ChatNode(Node):
                 raise ValueError("move 只用於位置登記；實際搬運請使用 place")
         if req.action in ("pick", "grab"):
             req.text = "我 拿取 " + args["item"] + " " + args["person"]
+        look = None
+        if req.action == "tidy" and arm_on and desk_act.tidy_look_wanted(self.arm_v1.snapshot()):
+            # Messy desk: look first, so the record follows what the camera sees (never moves anything).
+            look = self.tidy_look(actor, turn_id, emit_fn)
         if not self.inventory.wait_for_service(timeout_sec=2):
             raise RuntimeError("Inventory Service 尚未啟動")
         future = self.inventory.call_async(req)
@@ -692,17 +758,25 @@ class ChatNode(Node):
             from project_a_llm.chat_actions import finish_action
             tasks, spoken = data.get("tasks") or [], ""
             moving = req.action in ("pick", "grab", "place", "restore", "tidy") and tasks and not data.get("simulated")
-            if moving and ack:
+            if look and look.get("spoken"):
+                spoken = look["spoken"]  # already streamed: 「好的，我先看一下桌面。」+ corrections
+            elif moving and ack:
                 spoken = self.acknowledgement(req.action, args["item"], tasks)
                 emit_fn("delta", field="content", text=spoken)
             receipt = finish_action(args, actor, turn_id, data,
                 lambda task: self.arm.publish(String(data=json.dumps(task, ensure_ascii=False))),
                 emit_fn, self.arm_v1.execute)
+            if isinstance(receipt, dict) and look:
+                receipt.update(look_offer=look.get("offer", ""), look_corrections=look.get("corrections", []),
+                               gemini_calls=look.get("gemini_calls", 0))
+                if look.get("offer"):
+                    self.desk_offers[actor] = time.time()
             if isinstance(receipt, dict) and moving:
                 receipt["spoken"] = spoken
                 labels = self.object_labels(actor)
                 receipt["labels"] = {t["object_id"]: labels[t["object_id"]] for t in tasks
                                      if t.get("object_id") in labels}
+                self.attach_failure(receipt, args, actor, labels)
             return receipt
         snapshot = self.arm_v1.snapshot()
         return {**data, 'arm': {'arm_enabled': arm_on, **{key: snapshot.get(key) for key in (
@@ -751,16 +825,113 @@ class ChatNode(Node):
             return entry, "inbox_latest", ""
         return None, "", reason + "，也沒有最近傳來的照片"
 
-    def desk_scan(self, actor, turn_id, emit):
+    def attach_failure(self, receipt, args, actor, labels):
+        """A failed (or camera-unconfirmed) carry gets one fixed sentence and a voice follow-up offer."""
+        try:
+            rows = self.inventory_lookup("", "", actor)
+        except Exception:
+            rows = []
+        owners = {row.get("object_id"): row.get("owner") for row in rows}
+        sentence, offer = desk_act.failure_reply(args, receipt, labels, owners, actor, dict(self.coordinator.names))
+        if not sentence and receipt.get("execution") in ("completed", "simulated_completed"):
+            sentence = desk_act.unverified_note(receipt) or None
+        if sentence:
+            receipt["failure_say"] = sentence
+        if offer:
+            self.arm_offers[actor] = {**offer, "at": time.time()}
+        else:
+            self.arm_offers.pop(actor, None)
+
+    def desk_find(self, actor, turn_id, emit, name):
+        """「找找看」: the arm looks at every area (or the desk only) and locates the item by signature."""
+        name = (name or "").removeprefix("我的")
+        try:
+            found = self.inventory_lookup(name, "", actor)
+        except Exception:
+            found = []
+        if len(found) != 1:
+            return dict(execution="find_unavailable", say=f"我不確定你要找哪一個{name or '東西'}，請說完整的名稱。",
+                        spoken="", physical_completion=False, gemini_calls=0)
+        row = found[0]
+        hints = {h["object_id"]: h for h in self.inventory_call("vision_hints", "", "", actor).get("objects", [])}
+        signature = (hints.get(row["object_id"]) or {}).get("signature")
+        arm_on = bool(self.get_parameter("arm_enabled").value)
+        if not signature and self.arm_v1.snapshot().get("simulated"):
+            signature = desk_act.desk_local.twin_seed_signature(row["object_id"])  # the twin knows its looks
+
+        def look_all():
+            if not arm_on:
+                return None
+            hint = dict(signature=list(signature))
+            if len(signature) == 8:
+                hint["signature_version"] = "rgb8"  # so the arm matches it with its own detector
+            receipt = self.arm_v1.look(actor, turn_id, emit, hints={row["object_id"]: hint})
+            return receipt.get("look") if receipt.get("execution") in ("completed", "simulated_completed") else None
+        vision = scan.load_vision()
+        owner = row.get("owner")
+        owner_word = "你的" if owner == actor else f"{dict(self.coordinator.names).get(owner, '別人')}的"
+        receipt = desk_act.run_find(
+            actor, emit, oid=row["object_id"], name=row.get("name") or name, owner_word=owner_word,
+            signature=signature, look_all=look_all,
+            desk_photo=lambda: self.desk_photo(actor, turn_id, emit, time.time()),
+            calibration=self.calibration.get(vision),
+            observe=lambda payload: self.inventory_call("observe", "", payload, actor))
+        emit("vision_calls", count=0, mode="find")
+        return receipt
+
+    def tidy_look(self, actor, turn_id, emit):
+        """The look before a tidy: photo, local match, record corrections. Returns what to say."""
+        # The pre-look line costs stage time: speak it only when the look is slow (real arm photo pose).
+        line, state, guard = desk_act.TIDY_LOOK_LINE, dict(done=False, said=False), threading.Lock()
+
+        def say_line():
+            with guard:
+                if not state["done"]:
+                    state["said"] = True
+                    emit("delta", field="content", text=line)
+        timer = threading.Timer(desk_act.tidy_look_say_after(), say_line)
+        timer.daemon = True
+        timer.start()
+        emit("vision_start", user_id=actor, mode="tidy_look")
+        try:
+            entry, how, why = self.desk_photo(actor, turn_id, emit, time.time())
+            vision = scan.load_vision()
+            result = desk_act.tidy_look(
+                actor, emit, entry=entry, calibration=self.calibration.get(vision), how=how,
+                lookup_known=lambda: self.inventory_lookup("", "", actor),
+                lookup_signed=lambda: self.inventory_call("vision_hints", "", "", actor).get("objects", []),
+                observe=lambda payload: self.inventory_call("observe", "", payload, actor))
+        finally:
+            timer.cancel()
+            with guard:
+                state["done"] = True
+        spoken = line if state["said"] else ""
+        if result.get("note"):
+            emit("delta", field="content", text=result["note"])
+        result["spoken"] = spoken + result.get("note", "")
+        emit("vision_calls", count=0, mode="tidy_look")
+        return result
+
+    def desk_scan(self, actor, turn_id, emit, given_name=""):
         requested = time.time()
         vision = scan.load_vision()
-        return scan.run_scan(
+        # Local perception first (desk_act); the whole-frame Gemini scan stays as the fallback.
+        receipt = desk_act.desk_scan_turn(
             actor, emit,
             take_photo=lambda: self.desk_photo(actor, turn_id, emit, requested),
             lookup_known=lambda: self.inventory_lookup("", "", actor),
-            lookup_registered=lambda: self.inventory_call("vision_hints", "", "", actor).get("objects", []),
+            lookup_signed=lambda: self.inventory_call("vision_hints", "", "", actor).get("objects", []),
             register=lambda name, payload: self.inventory_call("register", name, payload, actor),
-            vision=vision, calibration=self.calibration.get(vision), owner_names=dict(self.coordinator.names))
+            observe=lambda payload: self.inventory_call("observe", "", payload, actor),
+            vision=vision, calibration=self.calibration.get(vision), owner_names=dict(self.coordinator.names),
+            given_name=given_name, pending=self.desk_pending.get(actor))
+        pending = receipt.pop("pending", None)
+        if pending:
+            self.desk_pending[actor] = pending
+        elif receipt.get("registered") or receipt.get("execution") == "scanned":
+            self.desk_pending.pop(actor, None)
+        emit("vision_calls", count=receipt.get("gemini_calls", 0), mode=receipt.get("mode", ""))
+        return receipt
 
     def camera_status(self):
         """GET /api/camera: what the inbox holds (never the bytes) and how vision is configured."""
@@ -804,7 +975,7 @@ class ChatNode(Node):
         return self.arm_v1.execute_control(command, actor, tid, emit_ctrl)
 
     def submit(self, sid, text, think, from_voice=False, event_id=None, legacy=False, speech_ended_at=None,
-               speaker=None, location=""):
+               speaker=None, location="", speech_ended_mono=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 2000:
             raise ValueError("請輸入 1–2000 字")
         if not isinstance(think, bool):
@@ -812,8 +983,8 @@ class ChatNode(Node):
         if speaker is not None and (not isinstance(speaker, str) or len(speaker) > 64
                                     or location not in ("", "A", "B")):
             raise ValueError("speaker 或 location 格式錯誤")
-        if not from_voice and self.voice.status["active"]:
-            raise ValueError("語音對話進行中；請先停止語音再輸入文字")
+        if not from_voice and self.voice.status["active"] and not self.voice.muted:
+            raise ValueError("語音對話進行中；請先停止語音（或靜音）再輸入文字")
         urgent_ctrl = robot_control_command(text.strip())
         voice_name = self.voice.snapshot(sid).get("wake_name") if from_voice else None
         with self.lock:
@@ -840,7 +1011,9 @@ class ChatNode(Node):
             session["phase"] = "準備中"
             session["turns"].append(dict(turn_id=tid, timestamp=time.time(), user=text.strip(), content="", thinking="",
                 error="", assistant_name=voice_name or session["assistant_name"]))
-            context = None if session['bypass_speaker_identity'] else self.speaker_context(speech_ended_at)
+            context = None if session['bypass_speaker_identity'] else (
+                self.speaker_context(speech_ended_at, speech_ended_mono) if speech_ended_mono is not None
+                else self.speaker_context(speech_ended_at))
             if speaker is not None:
                 # Typed stand-in for a voiceprint: lets one text session play several speakers.
                 context = dict(user_id=speaker, status="recognized" if speaker else "unknown", source="typed",
@@ -882,6 +1055,29 @@ class ChatNode(Node):
             name, inline_task = split_declaration_and_task(text)
             effective_text = text
             identity_reply = None
+            if context is not None and not actor and context.get('status') == 'unavailable':
+                # Voiceprint mode, but the voiceprint node delivers nothing (not running, microphones
+                # unplugged, or a PC without it): without this the conversation loops on "who are you?"
+                # because a spoken 「我是員工A」 is ignored in voiceprint mode. Fall back to the spoken
+                # declaration, remembered until someone else declares; each person keeps their own history.
+                if name:
+                    data = self.query(dict(action='users', item='', location='', person=''), '', name)
+                    resolved = resolve(name, data['users'])
+                    if resolved:
+                        with self.lock:
+                            session['declared_actor'] = resolved
+                            pending_task = session.get('pending_action_text', '')
+                            session['pending_action_text'] = ''
+                        emit('identity_resolved', user_id=resolved, name=name,
+                             source='spoken_declaration_no_voiceprint')
+                        effective_text = inline_task or pending_task or text
+                    else:
+                        identity_reply = '找不到唯一符合「' + name + '」的使用者。請說「我是」加上已登記姓名；目前未執行搬運。'
+                with self.lock:
+                    actor = session.get('declared_actor', '')
+                    if actor:
+                        context = dict(context, user_id=actor, status='recognized', source='declared')
+                        turn.update(actor=actor, speaker_context=context)
             if name and context is None:
                 if actor:
                     if inline_task and resolve(name, [{'user_id': actor, 'name': ''}]) == actor:
@@ -971,6 +1167,25 @@ class ChatNode(Node):
                     # and covers every open question unless specific items were named.
                     forced_call = dict(name="permission_reply", arguments=dict(
                         request_id=",".join(r["id"] for r in targets), decision=decision))
+                pending_scan = self.desk_pending.get(actor)
+                if (forced_call is None and pending_scan and desk_act.name_answer(effective_text)
+                        and time.time() - pending_scan.get("asked_at", 0) <= desk_act.PENDING_TTL_SEC):
+                    # 「它叫剪刀」 answers the scan's 「它叫什麼」: register what was seen, no model call.
+                    forced_call = dict(name="desk_scan", arguments=dict(name=desk_act.name_answer(effective_text)))
+                offered = self.desk_offers.get(actor)
+                if (forced_call is None and offered and time.time() - offered <= desk_act.OFFER_TTL_SEC
+                        and desk_act.accepts_offer(effective_text)):
+                    # 「好，登記起來」 accepts the tidy's 「要登記成你的嗎？」: run the registration act.
+                    self.desk_offers.pop(actor, None)
+                    forced_call = dict(name="desk_scan", arguments={})
+                arm_offer = self.arm_offers.get(actor)
+                if forced_call is None and arm_offer and time.time() - arm_offer["at"] <= desk_act.FOLLOW_UP_TTL_SEC:
+                    kind = desk_act.follow_up_kind(effective_text, arm_offer.get("kind"))
+                    if kind:
+                        # 「再試一次」/「找找看」 accepts the failed carry's offer: no model call.
+                        self.arm_offers.pop(actor, None)
+                        forced_call = (dict(name="workbench_action", arguments=arm_offer["args"]) if kind == "retry"
+                                       else dict(name="desk_scan", arguments=dict(find=arm_offer.get("name", ""))))
             timing = dict(started=time.monotonic(), first_reply_ms=None, model_ms=0, model_calls=0,
                           first_token_ms=None, tool_ms=0, cached_tokens=0, prompt_tokens=0, templated=False)
 
@@ -1077,7 +1292,7 @@ class ChatNode(Node):
                 assistant_name=session["assistant_name"],
                 bypass_speaker_identity=session['bypass_speaker_identity'],
                 speaker_observation=self.speaker_context(),
-                speaker_diagnostics=self.speaker_identity.snapshot(source='voice_detect', diagnostic=True),
+                speaker_diagnostics=with_clock_age(self.speaker_identity.snapshot(source='voice_detect', diagnostic=True)),
                 identity_source='manual_override' if session['bypass_speaker_identity'] else
                     'speaker' if self.get_parameter('speaker_source').value != 'manual' else 'manual',
                 arm_enabled=arm_on,
@@ -1139,6 +1354,17 @@ def make_server(node):
                 if not stage_path.is_file():
                     return self.respond(404, {"error": "stage.html 尚未安裝"})
                 return self.respond(200, stage_path.read_bytes(), "text/html; charset=utf-8")
+            if url.path == "/cue":  # operator cue page (keyboard backup); read per request
+                cue_path = page_path.with_name("cue.html")
+                if not cue_path.is_file():
+                    cue_path = Path(__file__).resolve().with_name("cue.html")
+                if not cue_path.is_file():
+                    return self.respond(404, {"error": "cue.html 尚未安裝"})
+                return self.respond(200, cue_path.read_bytes(), "text/html; charset=utf-8")
+            if url.path == "/api/cues":  # config/demo_cues.json, re-read every time; errors are listed, never raised
+                return self.respond(200, demo_cues.load(cue_set=parse_qs(url.query).get("set", [""])[0]))
+            if url.path == "/api/demo/reset":  # progress of the cue page's workbench reset
+                return self.respond(200, demo_cues.RESET.status())
             if url.path == "/api/objects":  # read-only item list for the stage view's shelf map
                 try:
                     objects = node.inventory_lookup("", "", "")
@@ -1211,6 +1437,8 @@ def make_server(node):
                 if self.path == "/api/chat":
                     tid = node.submit(data["session_id"], data.get("text"), data.get("think", False),
                                       speaker=data.get("speaker"), location=data.get("location", ""))
+                    if data.get("speak") is True:  # `/cue` keys: say the reply on the robot's speakers
+                        node.voice.say_reply(data["session_id"], tid)
                     return self.respond(202, {"turn_id": tid})
                 if self.path == '/api/discord':
                     return self.respond(200, node.discord_settings(data))
@@ -1222,6 +1450,37 @@ def make_server(node):
                         raise ValueError("需要 request_id 與 decision")
                     node.coordinator.notifier.inject(data["request_id"], data["decision"], str(data.get("text", ""))[:200])
                     return self.respond(200, {"ok": True})
+                if self.path == '/api/coordinator/override':
+                    # Cue page manual override (Discord failed): recorded as the operator's action.
+                    if data.get("confirm") is not True:
+                        raise ValueError("手動覆寫需要 confirm: true")
+                    if data.get("decision") not in ("approve", "deny") or not isinstance(data.get("request_id"), str):
+                        raise ValueError("需要 request_id 與 decision")
+                    return self.respond(200, node.operator_override(data["request_id"], data["decision"]))
+                if self.path == '/api/demo/reset':
+                    # Cue page key Z (pressed twice): same reset as `run_demo.sh reset`, in the background.
+                    if data.get("confirm") is not True:
+                        raise ValueError("重設需要 confirm: true")
+                    if node.voice.status.get("active"):
+                        raise ValueError("語音對話進行中（靜音也算）：先停止語音再重設（/cue 的兩下 Z 會自動停止）")
+                    if any(session["busy"] for session in node.sessions.values()):
+                        raise ValueError("Jarvis 還在處理上一句，等它說完再重設")
+                    arm = getattr(node, "arm_v1", None)
+                    if arm is not None and arm.snapshot().get("state") in ("PAUSED", "BUSY"):
+                        raise ValueError("手臂正在動或暫停中：先按 C（繼續）或兩下 X（放棄並放回），等它停好再重設")
+                    return self.respond(202, demo_cues.RESET.start())
+                if self.path == '/api/demo/twin-drop':
+                    # Cue page, 3D version of the vision act: put the new object on the twin desk.
+                    # Does nothing unless Jarvis is using that very twin (never with the real arm).
+                    arm = getattr(node, "arm_v1", None)
+                    snap = arm.snapshot() if arm is not None else {}
+                    return self.respond(200, demo_cues.twin_drop(snap, data.get("drop"),
+                                                                 data.get("only_if_missing") is True))
+                if self.path == '/api/demo/twin-scatter':
+                    # Cue page: move registered items onto the twin desk (never with the real arm).
+                    arm = getattr(node, "arm_v1", None)
+                    return self.respond(200, demo_cues.twin_scatter(arm.snapshot() if arm is not None else {},
+                                                                    data.get("scatter")))
                 if self.path == '/api/reset':
                     return self.respond(200, node.reset_runtime(bool(data.get("mock_notifier"))))
                 if self.path == '/api/coordinator/presence':
@@ -1231,6 +1490,8 @@ def make_server(node):
                     return self.respond(200, node.set_identity_override(data['session_id'],
                         data.get('bypass_speaker_identity'), data.get('user_id', '')))
                 if self.path == '/api/arm-control':
+                    if data.get('command') in ('stop', 'abort'):
+                        node.voice.speaker.cancel()  # Esc also cuts a reply being said aloud
                     sid = data['session_id']
                     if sid not in node.sessions:
                         raise ValueError('會話不存在')
@@ -1267,6 +1528,23 @@ def make_server(node):
                         node.voice.stop(sid)
                     elif data.get("action") == "wake":
                         node.voice.manual_wake(sid)
+                    elif data.get("action") in ("mute", "unmute"):
+                        node.voice.set_muted(sid, data["action"] == "mute")
+                    elif data.get("action") == "say":
+                        text = data.get("text")
+                        if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                            raise ValueError("say 需要 1–500 字的 text")
+                        node.voice.say(text, sid)
+                    elif data.get("action") == "announce" and os.getenv("PROJECT_A_VOICE_TEST") == "1":
+                        # Test hook (voice test mode only): queue a notice as the coordinator would.
+                        text = data.get("text")
+                        if not isinstance(text, str) or not text.strip() or len(text) > 500:
+                            raise ValueError("announce 需要 1–500 字的 text")
+                        node.voice.announce(text)
+                    elif data.get("action") == "hush":
+                        node.voice.speaker.cancel()
+                    elif data.get("action") == "threshold":  # wake threshold, live and kept for next start
+                        node.voice.set_wake_threshold(data.get("wake_threshold"))
                     elif data.get("action") == "start":
                         if node.sessions[sid]["busy"]:
                             raise ValueError("請等待當前回覆完成")

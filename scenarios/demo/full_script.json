@@ -1,6 +1,6 @@
 {
   "name": "demo_full_script",
-  "description": "展示腳本 docs/DEMO_SCRIPT.md 的文字版總排練（遠端回覆用 mock，不會發 Discord）",
+  "description": "展示腳本 docs/DEMO_SCRIPT.md（2026-12-19 深夜版 14 句）含第 6 句（看桌面；3D 桌面相機，先在 3D 桌面放剪刀）的文字版總排練：第 6 句用 1 次 Gemini 認剪刀。遠端回覆用 mock，不會發 Discord；「停／繼續」（鍵 8、9）測不到，要靠排練或 /cue 重播",
   "requires_llm": true,
   "steps": [
     {
@@ -57,32 +57,47 @@
       }
     },
     {
-      "say": "以後我的筆改放A3好了",
-      "speaker": "U_A"
+      "desk": {
+        "drop": "剪刀"
+      }
     },
     {
-      "say": "清理桌面",
+      "say": "看一下桌上有什麼",
       "speaker": "U_A",
+      "timeout": 90,
       "expect": {
+        "events": [
+          "object_registered"
+        ],
+        "no_events": [
+          "arm_dispatch_error"
+        ],
         "objects": {
-          "P01": {
-            "location": "A3"
-          },
-          "CT01": {
-            "location": "Workbrench"
+          "N01": {
+            "owner": "U_A",
+            "location": "Workbrench",
+            "home_location": "A2"
           }
         }
       }
     },
     {
       "say": "清理桌面",
-      "speaker": "U_B",
+      "speaker": "U_A",
       "expect": {
+        "settle": 60,
         "objects": {
+          "P01": {
+            "location": "A1"
+          },
           "CT01": {
-            "location": "B1"
+            "location": "Workbrench"
+          },
+          "N01": {
+            "location": "A2"
           }
-        }
+        },
+        "reply_not": "立可帶放回"
       }
     },
     {
@@ -110,47 +125,10 @@
       }
     },
     {
-      "coordinator_reply": "deny",
-      "match": {
-        "object_ids": [
-          "LEAD01"
-        ]
-      },
-      "wait": {
-        "event": {
-          "kind": "announcement",
-          "text": "re:不方便"
-        },
-        "timeout": 60
-      },
-      "expect": {
-        "objects": {
-          "LEAD01": {
-            "location": "B2"
-          }
-        }
-      }
-    },
-    {
-      "say": "那把立可帶拿到桌面",
-      "speaker": "U_A",
-      "expect": {
-        "events": [
-          {
-            "kind": "permission_denied",
-            "asked_via": "mock"
-          }
-        ],
-        "no_events": [
-          "arm_dispatch"
-        ]
-      }
-    },
-    {
       "coordinator_reply": "approve",
       "match": {
         "object_ids": [
-          "CT01"
+          "LEAD01"
         ]
       },
       "wait": {
@@ -162,30 +140,39 @@
       },
       "expect": {
         "objects": {
-          "CT01": {
+          "LEAD01": {
             "location": "Workbrench"
           }
         }
       }
     },
     {
-      "say": "我用完了，把立可帶還回去",
-      "speaker": "U_A"
-    },
-    {
       "say": "我回來了",
-      "speaker": "U_B"
-    },
-    {
-      "say": "清理桌面",
       "speaker": "U_B"
     },
     {
       "say": "桌面上現在有什麼",
       "speaker": "U_A",
       "expect": {
-        "reply": "沒有東西",
-        "reply_not": "立可帶|筆"
+        "reply": "立可帶",
+        "reply_not": "沒有(任何)?(物品|東西)",
+        "objects": {
+          "P01": {
+            "location": "A1"
+          },
+          "CT01": {
+            "location": "Workbrench"
+          },
+          "LEAD01": {
+            "location": "Workbrench"
+          },
+          "E01": {
+            "location": "A4"
+          },
+          "N01": {
+            "location": "A2"
+          }
+        }
       }
     }
   ]
