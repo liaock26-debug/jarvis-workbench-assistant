@@ -210,15 +210,15 @@ def test_owner_moves_home_and_restore_uses_it(db):
     plan = execute(db, dict(action="restore", item="筆", location="", person="@me"),
                    "我 restore 筆 @me", "U_A")
     db.rollback()
-    assert plan["tasks"] == [dict(object_id="P01", source_location="Workbrench", target_location="A3")]
+    assert plan["tasks"] == [dict(object_id="P01", source_location="Workbrench", target_location="A3",
+                                  sources=["Workbrench"], recorded_location="Workbrench")]
     assert plan["store_request"]["object_ids"] == ["P01"]
 
 
 @pytest.mark.parametrize("item,location,mine,actor,error", [
     ("筆", "A3", False, "U_B", "只有物品擁有者"),
     ("筆", "A3", True, "U_B", "唯一物品"),      # 員工B has no 筆
-    ("筆", "B3", True, "U_A", "A 區"),
-    ("筆", "A4", True, "U_A", "已滿|已指定"),   # E01 lives in A4
+    ("筆", "B1", True, "U_A", "員工B的立可帶的收納格"),  # someone else's slot needs their word
     ("筆", "Workbrench", True, "U_A", "變更規則|暫放"),
 ])
 def test_set_home_rejections(db, item, location, mine, actor, error):
@@ -228,6 +228,22 @@ def test_set_home_rejections(db, item, location, mine, actor, error):
             execute(db, command, text, actor)
     home = db.execute("SELECT home_location FROM objects WHERE object_id='P01'").fetchone()[0]
     assert home == "A1"
+
+
+def homes(db):
+    return dict(db.execute("SELECT object_id, home_location FROM objects").fetchall())
+
+
+def test_the_owners_word_decides_the_home_slot_and_nothing_in_the_records_blocks_it(db):
+    command, text = home_request("筆", "B3", True)  # a free slot of the other zone
+    with db:
+        assert execute(db, command, text, "U_A")["home_location"] == "B3"
+    command, text = home_request("筆", "A4", True)  # their own eraser calls it home: the two swap slots
+    with db:
+        out = execute(db, command, text, "U_A")
+    assert out["swapped"] == dict(object_id="E01", name="橡皮擦", owner="U_A", home_location="B3")
+    assert (homes(db)["P01"], homes(db)["E01"]) == ("A4", "B3")
+    assert len(set(homes(db).values())) == len(homes(db))
 
 
 # ---- templated results: no second model round trip for routine actions ---------------------------
@@ -302,9 +318,10 @@ def test_outage_still_answers_location_questions_from_the_database():
             return {"role": "assistant", "content": "我暫時連不上雲端語言模型。請直接說明確的指令。", "degraded": True}
     tool = Recorder(dict(objects=objects))
     answer = lambda text, actor="U_A": run_turn(Down(), [], text, actor, False, tool, quiet)[-1]["content"]
-    assert answer("我的筆在哪裡") == "我暫時連不上雲端語言模型。筆在 A1。"
+    assert answer("我的筆在哪裡") == "你的筆在 A1。"  # no model needed
     assert answer("桌上現在有什麼") == "桌面上現在有別人的立可帶。"  # database answer, no model needed
-    assert answer("我有哪些東西", "U_B") == "我暫時連不上雲端語言模型。立可帶在桌面。"
+    assert answer("我有哪些東西", "U_B") == "你有立可帶。"
+    assert answer("幫我看看我的筆被放到哪裡去了") == "我暫時連不上雲端語言模型。筆在 A1。"
     assert answer("今天天氣如何？").endswith("請直接說明確的指令。")  # nothing to look up: unchanged
     assert answer("謝謝你").endswith("請直接說明確的指令。")
 
@@ -375,3 +392,65 @@ def test_plain_desk_question_is_answered_from_the_database_without_the_model():
     assert model.seen == []
     # Anything beyond the plain question still goes to the model.
     assert ask("桌上有我的筆嗎") == "桌面上現在有立可帶。" and len(model.seen) == 1
+
+
+# ---- the arm's store report decides what may be claimed, whoever chose the action -----------------
+def store_receipt(stored, skipped, tasks=(("N01", "A2"), ("N02", "A3")), **extra):
+    labels = dict(N01="隨身碟", N02="麥克筆", P01="筆", E01="橡皮擦")
+    return {"execution": "completed", "physical_completion": True, "spoken": "", "labels": labels,
+            "tasks": [dict(object_id=o, source_location="Workbrench", target_location=h) for o, h in tasks],
+            "store_request": dict(command="store", object_ids=["E01", "N01", "N02", "P01"]),
+            "store_result": dict(
+                is_empty=False, stored_objects=[dict(object_id=o, target_location=h) for o, h in stored],
+                skipped_objects=[dict(object_id=o, reason="NOT_ON_WORKTOP") for o in skipped]), **extra}
+
+
+def tool_call(**arguments):
+    return dict(role="assistant", content="", tool_calls=[fn("workbench_action", **arguments)])
+
+
+@pytest.mark.parametrize("model_type", [PlainModel, ChainLike])
+def test_model_chosen_tidy_cannot_claim_a_skipped_item(model_type):
+    """2026-12-20 15:30: the arm stored N01 and skipped N02; the model said both were put away."""
+    tool = Recorder(store_receipt([("N01", "A2")], ["E01", "N02", "P01"]))
+    model = model_type(tool_call(action="tidy", item="", location="", person="@me"),
+                       "已將隨身碟收至 A2，麥克筆收至 A3。桌面已清理完畢。")
+    said = []
+    turn = run_turn(model, [], "好", "U_A", False, tool,
+                    lambda kind, **f: said.append(f["text"]) if kind == "delta" else None)
+    assert turn[-1]["content"] == "我收好了一部分，隨身碟放回 A2。我在桌上沒有認出麥克筆，所以沒有收。"
+    assert "".join(said) == turn[-1]["content"] and len(model.seen) == 1
+
+
+def test_model_words_a_complete_tidy_itself():
+    tool = Recorder(store_receipt([("N01", "A2"), ("N02", "A3")], ["E01", "P01"]))
+    turn = run_turn(PlainModel(tool_call(action="tidy", item="", location="", person="@me"), "都收好了。"),
+                    [], "好", "U_A", False, tool, quiet)
+    assert turn[-1]["content"] == "都收好了。"
+
+
+def test_store_without_planned_tasks_is_worded_from_the_report():
+    from project_a_llm.chat_core import template_reply
+    tidy, restore = dict(action="tidy"), dict(action="restore")
+    none = store_receipt([], ["E01", "N01", "N02", "P01"], tasks=())
+    assert template_reply(tidy, none) == "我在桌上沒有認出可以收的東西。"
+    assert template_reply(tidy, dict(none, lost=["N02"])) == "我在桌上沒有認出麥克筆，所以沒有收。"
+    none["store_result"]["is_empty"] = True
+    assert template_reply(tidy, none) == "桌上現在沒有東西要收。"
+    lost = store_receipt([], ["N02"], tasks=(), store_request=dict(command="store", object_ids=["N02"]))
+    assert template_reply(restore, lost) == "我在桌上沒有認出麥克筆，所以沒有收。"
+    found = store_receipt([("N02", "A3")], [], tasks=(), store_request=dict(command="store", object_ids=["N02"]))
+    assert template_reply(restore, found) == "麥克筆已經放回 A3了。"
+
+
+def test_two_restores_in_one_turn_report_both():
+    receipts = {"隨身碟": store_receipt([("N01", "A2")], [], tasks=(("N01", "A2"),), spoken="好的，我把隨身碟放回去。",
+                                     store_request=dict(object_ids=["N01"])),
+                "麥克筆": store_receipt([], ["N02"], tasks=(("N02", "A3"),), spoken="好的，我把麥克筆放回去。",
+                                     store_request=dict(object_ids=["N02"]))}
+    calls = dict(role="assistant", content="", tool_calls=[
+        fn("workbench_action", action="restore", item=name, location="", person="@me") for name in ("麥克筆", "隨身碟")])
+    turn = run_turn(PlainModel(calls, "兩樣都收好了。"), [], "把麥克筆跟隨身碟收回去", "U_A", False,
+                    lambda args, actor: receipts[args["item"]], quiet)
+    assert turn[-1]["content"] == ("好的，我把麥克筆放回去。好的，我把隨身碟放回去。"
+                                   "我在桌上沒有認出麥克筆，所以沒有收。隨身碟已經放回 A2了。")

@@ -1,7 +1,7 @@
 """Validated, short-lived speaker observations; independent of ASR and ROS."""
 import math
 import time
-from collections import deque
+from collections import Counter, deque
 from project_a_arm_node.protocol import DELIVERY_LOCATIONS
 
 
@@ -14,6 +14,11 @@ LEGACY_ZONE_DELIVERY = {
     "LEFT": DELIVERY_LOCATIONS[0],
     "RIGHT": DELIVERY_LOCATIONS[1],
 }
+
+
+# An utterance without one sure answer may still point clearly to somebody else than the person already
+# accepted: mean similarity of at least LEAN_SCORE, and LEAN_GAP above that person's.
+LEAN_SCORE, LEAN_GAP = 0.30, 0.25
 
 
 def number(value, low, high, key):
@@ -80,8 +85,9 @@ class IdentityCache:
         self.max_age = max_age
         self.latest = None
         self.held = None
-        self.recognitions = deque(maxlen=80)
-        self.directions = deque(maxlen=80)
+        # About 5 answers a second while someone talks: enough for the longest recording plus the ASR time.
+        self.recognitions = deque(maxlen=240)
+        self.directions = deque(maxlen=240)
         self.combined = deque(maxlen=80)
 
     @staticmethod
@@ -110,6 +116,8 @@ class IdentityCache:
         value = dict(timestamp=timestamp, source="voice_detect", status=status)
         if wsl_mono(data) is not None:
             value["mono"] = wsl_mono(data)
+        # held: an unsure answer, the person heard before is repeated. repeat: nothing new was judged at all.
+        value.update({key: True for key in ("held", "repeat") if data.get(key) is True})
         if direction:
             if status not in ("ok", "ambiguous", "no_signal", "disabled", "error"):
                 raise ValueError("invalid direction status")
@@ -184,6 +192,52 @@ class IdentityCache:
         match = next((item for item in reversed(self.recognitions)
                       if item.get('scores') and 0 <= now - item['timestamp'] <= 60), None)
         return dict(match) if match else None
+
+    @staticmethod
+    def judged(buffer, started, ended):
+        """New judgements between two moments on the monotonic clock; repeats of an old one do not count."""
+        return [item for item in buffer
+                if item.get("mono") is not None and started <= item["mono"] <= ended and not item.get("repeat")]
+
+    def side(self, started, ended, skip=()):
+        """The work area ("A", "B" or "") most direction answers in that time gave; the later one on a tie."""
+        areas = [item for item in self.judged(self.directions, started, ended)
+                 if item["status"] == "ok" and item["location"] and item["mono"] not in skip]
+        counts = Counter(item["location"] for item in areas)
+        last = {item["location"]: item["mono"] for item in areas}
+        return max(counts, key=lambda area: (counts[area], last[area])) if counts else ""
+
+    def utterance(self, started, ended):
+        """Who was speaking between two moments, and from which side: the answer most of the voiceprint's
+        sure judgements gave, not just the newest one. None when not a single one was sure."""
+        sure = [item for item in self.judged(self.recognitions, started, ended)
+                if item["status"] == "recognized" and not item.get("held")]
+        if not sure:
+            return None
+        votes = Counter(item["user_id"] for item in sure)
+        total = {user: sum(item.get("score", 0) for item in sure if item["user_id"] == user) for user in votes}
+        user = max(votes, key=lambda name: (votes[name], total[name]))
+        mine = [item for item in sure if item["user_id"] == user]
+        area = self.side(started, ended, skip={item["mono"] for item in sure if item["user_id"] != user})
+        result = dict(user_id=user, location=area, timestamp=mine[-1]["timestamp"], source="voice_detect",
+                      azimuth_deg=None, mono=mine[-1]["mono"], delivery_location=WORK_AREA_DELIVERY.get(area, ""),
+                      status="recognized", continuous=True, direction_status="ok" if area else "ambiguous",
+                      votes=dict(votes))
+        if all("score" in item for item in mine):
+            result["score"] = round(total[user] / len(mine), 3)
+        if "threshold" in mine[-1]:
+            result["threshold"] = mine[-1]["threshold"]
+        return result
+
+    def leaning(self, started, ended, user):
+        """Somebody else than `user` the unsure judgements of that time clearly point to; "" if nobody."""
+        scored = [item["scores"] for item in self.judged(self.recognitions, started, ended)
+                  if user in (item.get("scores") or {})]
+        if not scored:
+            return ""
+        mean = {name: sum(scores.get(name, 0) for scores in scored) / len(scored) for name in scored[-1]}
+        best = max(mean, key=mean.get)
+        return best if best != user and mean[best] >= LEAN_SCORE and mean[best] - mean[user] >= LEAN_GAP else ""
 
     def snapshot(self, now=None, speech_ended_at=None, source=None, diagnostic=False, require_live_match=False,
                  speech_ended_mono=None, now_mono=None):

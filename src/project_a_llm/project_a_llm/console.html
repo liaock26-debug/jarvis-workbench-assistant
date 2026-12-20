@@ -89,7 +89,7 @@ dialog{max-width:min(470px,calc(100% - 28px));padding:22px;border:1px solid #bcc
 </section>
 <section class="wide"><div class="head"><h2>3D 手臂模擬與 API 測試</h2><div class="formrow"><button id="armReload">重新載入模擬視窗</button><a id="armOpen" target="_blank">另開 3D 視窗</a></div></div><label><input id="armLegacy" type="checkbox"> 接收舊版 Agent 的搬運命令（下次啟動生效，僅限隔離測試環境）</label><p id="armOffline">從上方「機械手臂串聯」選擇本機 3D 模擬（或從節點管理啟動「3D 手臂模擬」）。</p><iframe id="armFrame" title="3D 手臂模擬與 API 測試" style="display:none;width:100%;height:1080px;border:0;border-radius:10px"></iframe></section>
 <section><div class="head"><h2>節點管理</h2><select id="mode" aria-label="狀態節點啟動模式"><option value="arm_simulation">3D 手臂連動</option><option value="simulation">即時資料模擬（無手臂）</option><option value="normal">一般派送</option></select></div><div id="nodes" class="nodes"></div></section>
-<section><div class="head"><h2>工作台分布</h2><div class="formrow"><small id="last"></small><button type="button" id="inventoryEditorOpen">校正庫存</button></div></div><p><small id="workbenchDatabase"></small></p><div class="zones" id="zones"></div><small id="users"></small></section>
+<section><div class="head"><h2>工作台分布</h2><div class="formrow"><small id="last"></small><button type="button" id="inventoryHomeReset" class="primary" title="先用手把物品擺回各自的歸位格，再按這個">↺ 一鍵歸位校正</button><button type="button" id="inventoryEditorOpen">校正庫存</button></div></div><p id="inventoryHomeStatus" role="status"></p><p><small id="workbenchDatabase"></small></p><div class="zones" id="zones"></div><small id="users"></small></section>
 <dialog id="inventoryEditor" aria-labelledby="inventoryEditorTitle">
   <div class="head"><h2 id="inventoryEditorTitle">校正工作台庫存</h2><button type="button" id="inventoryEditorClose">關閉</button></div>
   <p>依實物修正目前位置及預設歸位格。等手臂待命並關閉串聯後再儲存。</p>
@@ -1425,6 +1425,55 @@ $("inventoryEditor").oncancel=event=>{if(inventoryPending)event.preventDefault()
 $("inventoryEditorRead").onclick=()=>inventoryAction("read");
 $("inventoryEditorSave").onclick=()=>inventoryAction("save");
 $("inventoryEditorSync").onclick=()=>inventoryAction("save_and_sync");
+// After the items were put back by hand: register every item at its own home slot, here and on the TM5.
+// The arm does not move. Inventory can only be written while linkage is off, so it is switched off and back on.
+async function resetInventoryToHome(){
+ if(inventoryPending)return;
+ const button=$("inventoryHomeReset"),status=$("inventoryHomeStatus");
+ const read=()=>api("/api/workbench-inventory",{action:"read",compare_remote:true});
+ let relink=false,message="";
+ inventoryPending=true;button.disabled=true;updateInventoryButtons();
+ try{
+  let data=await read();
+  const homed=data.local.filter(o=>o.home_location),homeless=data.local.filter(o=>!o.home_location);
+  if(!homed.length)throw Error("沒有任何物品設定歸位格。");
+  if(!confirm("請先確認桌上的實物都已經用手擺回這些位置（手臂不會動）：\n\n"+
+    homed.map(o=>`${o.name} → ${o.home_location}${o.location===o.home_location?"":"（目前登記 "+inventoryLocation(o.location)+"）"}`).join("\n")+
+    (homeless.length?"\n\n沒有歸位格、不會改："+homeless.map(o=>o.name).join("、"):"")+"\n\n都擺好了嗎？"))return;
+  const bridge=await api("/api/arm-bridge"),arm=bridge.arm,lan=bridge.backend==="lan";
+  if(bridge.enabled&&!(arm.online&&arm.state==="IDLE"&&!arm.held_object)){
+   throw Error(`手臂${arm.online?"狀態 "+arm.state+(arm.held_object?"，夾爪有 "+arm.held_object:""):"離線"}：等它待命且空爪再按（離線時先關閉串聯再按）。`);
+  }
+  if(bridge.enabled){
+   status.textContent="校正中：暫時關閉手臂串聯…";
+   relink=true;
+   await api("/api/arm-bridge",{action:"set_linkage",enabled:false});
+  }
+  status.textContent="校正中：寫入歸位位置…";
+  data=await read();
+  for(let i=0;i<20&&!data.editable;i++){await new Promise(done=>setTimeout(done,500));data=await read();}
+  if(!data.editable)throw Error("手臂串聯沒有完全關閉，請再按一次。");
+  const changes=data.local.filter(o=>o.home_location&&o.location!==o.home_location)
+   .map(o=>({object_id:o.object_id,location:o.home_location,home_location:o.home_location}));
+  const sync=lan&&data.remote_revision!=null;
+  const result=await api("/api/workbench-inventory",{action:sync?"save_and_sync":"save",objects:changes,
+   local_revision:data.local_revision,remote_revision:data.remote_revision,remote_url:data.remote_url});
+  if(result.sync_error)throw Error("主控台已校正，但 TM5 同步失敗："+result.sync_error);
+  message=`✅ 已歸位校正（改了 ${result.saved} 件，共 ${homed.length} 件在歸位格）`+
+   (result.synced?"，TM5 庫存一致":lan?"；TM5 連不上，只改了主控台":"");
+ }catch(error){message="❌ 校正失敗："+error.message;}
+ finally{
+  if(relink){
+   status.textContent="校正中：恢復手臂串聯…";
+   try{await api("/api/arm-bridge",{action:"set_linkage",enabled:true});message+="，串聯已恢復。";}
+   catch(error){message+=`。⚠ 串聯沒有恢復，請按上面的「開啟機械手臂串聯」：${error.message}`;}
+  }
+  if(message)status.textContent=message+"（"+new Date().toLocaleTimeString()+"）";
+  inventoryPending=false;button.disabled=false;updateInventoryButtons();
+  await refresh();
+ }
+}
+$("inventoryHomeReset").onclick=resetInventoryToHome;
 let armRequestPending=false;
 $("armBackend").onchange=()=>{
  const isLan=$("armBackend").value==="lan";

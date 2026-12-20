@@ -52,7 +52,9 @@ case "${1:-}" in
   install)
     need_apt || exit 2
     echo "[1/4] 線上語音 edge-tts（系統 python3）"
-    python3 -m pip install --user --quiet "edge-tts==7.4.2" || exit 1
+    # lab-PC patch 2026-12-20: Ubuntu 24.04 marks the system python as externally managed (PEP 668); still --user only.
+    PEP668=(); ls /usr/lib/python3*/EXTERNALLY-MANAGED >/dev/null 2>&1 && PEP668=(--break-system-packages)
+    python3 -m pip install --user --quiet "${PEP668[@]}" "edge-tts==7.4.2" || exit 1
     echo "[2/4] 語音辨識環境 $VENV"
     [ -x "$VENV/bin/python" ] || python3 -m venv "$VENV" || exit 1
     "$VENV/bin/pip" install --quiet --upgrade pip || exit 1

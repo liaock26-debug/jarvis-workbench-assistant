@@ -29,7 +29,7 @@ Windows 電腦: python -m project_a_llm.camera_inbox --port 6189 --forward http:
 在 **Windows**（一般 Python 3 即可，不需要 ROS、不需要安裝套件）：
 
 ```powershell
-cd C:\Users\jacob\OneDrive\NTU\NTU\Robotics\Final_Project\TM-LLM-Robot\src\project_a_llm
+cd C:\Users\<user>\OneDrive\NTU\NTU\Robotics\Final_Project\TM-LLM-Robot\src\project_a_llm
 ```
 
 ```powershell

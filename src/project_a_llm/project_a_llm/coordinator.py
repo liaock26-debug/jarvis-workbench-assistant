@@ -15,7 +15,7 @@ from urllib.parse import quote
 from urllib.request import Request
 
 # Actions that take or relocate an item and therefore need the owner's consent.
-GATED_ACTIONS = ("pick", "grab", "place", "move")
+GATED_ACTIONS = ("pick", "grab", "place")  # saying where an item lies (move) needs no consent
 YES = re.compile(r"^(?:好+[的啊呀喔哦吧]?|可以[的啊呀喔哦]?|沒問題|行|ok(?:ay)?|okay|yes|sure|同意|准了?|"
                  r"借(?:他|她|給他|給她)吧?|拿去(?:用)?吧?|當然(?:可以)?|嗯+|✅|👍|y)[。！!～~]*$", re.I)
 NO = re.compile(r"^(?:不+(?:行|可以|要|准|好|借|同意|方便)?[啦喔哦啊]?|別|不用|no+|nope|拒絕|"
@@ -525,6 +525,9 @@ class Coordinator:
         for request in sorted(self.recent_by(user_id), key=lambda r: r["created"]):
             lines.append(f"- 本輪發話者的借用請求：向{self.name(request['owner'])}借「"
                          f"{'、'.join(request['object_names'])}」→ {status(request)}。")
+        if any(r["state"] in ("denied", "expired") for r in self.recent_by(user_id)):
+            lines.append("已拒絕或逾時的請求只代表那一次：本輪發話者若再次要求拿取，照常呼叫 workbench_action，"
+                         "系統會重新詢問物主；不要代替物主拒絕。")
         for request in sorted(self.recent_for_owner(user_id), key=lambda r: r["updated"]):
             lines.append(f"- 本輪發話者已決定過的請求：{self.name(request['requester'])}借「"
                          f"{'、'.join(request['object_names'])}」→ {status(request)}。")

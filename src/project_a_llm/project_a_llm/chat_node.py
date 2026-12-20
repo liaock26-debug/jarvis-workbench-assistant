@@ -17,22 +17,30 @@ from std_msgs.msg import String
 from workbench_interfaces.srv import Inventory
 
 from project_a_llm.chat_core import COORDINATOR_ACTIONS, Ollama, Rejected, ROBOT_CONTROL_ACTIONS, TOOLS, run_turn
-from project_a_llm.chat_core import arm_error_text
+from project_a_llm.chat_core import PLACE_NAMES, arm_error_text
 from project_a_llm import desk_scan as scan
 from project_a_llm import desk_act
 from project_a_llm.coordinator import (
-    Coordinator, GATED_ACTIONS, MockNotifier, classify_reply, notifier_from_env)
+    YES, Coordinator, GATED_ACTIONS, MockNotifier, classify_reply, notifier_from_env)
 from project_a_llm.llm_gemini import PRIVATE_PARTS, build_model, load_env, save_env
 from project_a_llm.chat_identity import DEFAULT_ASSISTANT_NAME, correct_self_introduction
 from project_a_llm import voice_capture
 from project_a_llm import demo_cues
 from project_a_llm.chat_voice import VoiceLoop
-from project_a_llm.speaker_identity import DIRECTION_TOPIC, RECOGNITION_TOPIC, IdentityCache, TOPIC, with_clock_age
-from project_a_llm.inventory import robot_control_command, self_delivery_item, traditional
-from project_a_llm.workbench_layout import (
-    DELIVERY_GROUP, DELIVERY_LOCATIONS, RETIRED_USER_ID, apply_observed_delivery, delivery_mentions,
-    lookup_scope, require_delivery_direction,
+from project_a_llm.speaker_identity import (
+    DIRECTION_TOPIC, RECOGNITION_TOPIC, TOPIC, WORK_AREA_DELIVERY, IdentityCache, with_clock_age)
+from project_a_llm.inventory import (
+    robot_control_command, self_delivery_item, split_items, spoken_source, states_a_place, traditional,
 )
+from project_a_llm import spoken_requests
+from project_a_llm.workbench_layout import (
+    DELIVERY_GROUP, DELIVERY_LOCATIONS, RETIRED_USER_ID, STORAGE_SLOTS, apply_observed_delivery, chosen_side,
+    delivery_mentions, lookup_scope, require_delivery_direction,
+)
+
+DELIVERY_CHOICE_SEC = 300.0  # how long an answered 「左邊還是右邊」 counts for follow-up requests
+DESK_HINT = ("手臂的相機只認得回收區裡靠近「回收區」三個字的那一半，放在另一半的東西它認不出來。"
+             "使用者問某件東西為什麼沒收，而上次的原因是 NOT_ON_WORKTOP 時，請他把東西往那三個字的方向移，再說一次。")
 
 
 class ChatNode(Node):
@@ -63,6 +71,8 @@ class ChatNode(Node):
         self.declare_parameter('speaker_source', 'auto' if self.use_speaker_identity else 'manual')
         self.declare_parameter('arm_enabled', True)
         self.speaker_identity = IdentityCache()
+        # Who the current voice conversation accepted, and when its wake word came; both gone at standby.
+        self.conversation_speaker = self.woken_at = None
         self.create_subscription(String, TOPIC, self.receive_identity, 10)
         self.create_subscription(String, RECOGNITION_TOPIC,
                                  lambda msg: self.receive_identity(msg, 'recognition'), 10)
@@ -79,6 +89,7 @@ class ChatNode(Node):
         self.desk_pending = {}  # actor -> the object seen while asking 「它叫什麼」 (registration follow-up)
         self.desk_offers = {}  # actor -> when a tidy offered to register an unknown desk object
         self.arm_offers = {}  # actor -> {kind: retry|find, args, object_id, name, at} after a failed carry
+        self.delivery_choice = {}  # actor -> {side: Place_L|Place_R|any, at}: answered once, valid for follow-ups
         self.create_subscription(String, "/project_a/agent/input", self.receive, 10)
         threading.Thread(target=self.coordinator_loop, daemon=True).start()
         if self.cloud_model:
@@ -231,6 +242,7 @@ class ChatNode(Node):
             self.desk_pending = {}
             self.desk_offers = {}
             self.arm_offers = {}
+            self.delivery_choice = {}
         return dict(ok=True)
 
     def operator_override(self, request_id, decision):
@@ -317,10 +329,12 @@ class ChatNode(Node):
         if not objects or len(objects) > 40:
             return ""
         lines = [f"- {o.get('name')}（{o.get('object_id')}）：物主 {self.coordinator.name(o.get('owner', ''))}"
-                 f"（{o.get('owner', '')}），現在在 {o.get('location')}，預設位置 {o.get('home_location', '')}"
+                 f"（{o.get('owner', '')}），紀錄上在 {o.get('location')}，預設位置 {o.get('home_location', '')}"
                  for o in objects]
         return ("本輪開始時的庫存快照（剛從資料庫讀出，Workbrench 是桌面）。只是要回答物品在哪裡、是誰的、"
                 "桌上有什麼這類問題時，直接依此回答，不必再呼叫 inventory。執行任何動作後，以工具回傳結果為準。"
+                "紀錄可能不對：使用者要求搬運時，不管紀錄寫什麼都直接呼叫工具，手臂會用相機去找，找到後紀錄會自己更正；"
+                "不要因為紀錄說它已經在那裡、位置不明或格子有東西就拒絕或先反問。"
                 "預設位置只供你回答問題：歸位 restore 與清理 tidy 一律不要填 location，系統會自己放回預設位置。\n"
                 + "\n".join(lines))
 
@@ -332,6 +346,14 @@ class ChatNode(Node):
         except Exception:
             return {}
 
+    def recorded(self, actor):
+        """object_id -> where the database has it right now. Empty when the lookup fails."""
+        try:
+            return {row["object_id"]: row.get("location") for row in self.inventory_lookup("", "", actor)
+                    if row.get("object_id")}
+        except Exception:
+            return {}
+
     @staticmethod
     def acknowledgement(action, item, tasks):
         """What the robot says the moment it starts moving, so the user is not left in silence."""
@@ -340,6 +362,11 @@ class ChatNode(Node):
             item = ""
         if action == "tidy":
             return "好的，我來整理桌面。"
+        # Items recorded in their own slots are only looked for on the desk: they do not count as work.
+        out = [task for task in tasks if task.get("recorded_location") != task.get("target_location")]
+        if action == "restore" and not out and len(tasks) > 1:
+            return "好的，我看看桌上有沒有要收的。"
+        tasks = out or tasks
         if len(tasks) > 1:
             return f"好的，我現在處理這{len(tasks)}樣東西。"
         target = tasks[0].get("target_location", "") if tasks else ""
@@ -347,6 +374,8 @@ class ChatNode(Node):
             return f"好的，我把{item or '東西'}放回去。"
         if re.fullmatch(r"[AB][1-4]", target):
             return f"好的，我把{item or '東西'}放到 {target}。"
+        if target in DELIVERY_LOCATIONS:
+            return f"好，我把{item or '東西'}送到{'左邊' if target == 'Place_L' else '右邊'}。"
         return f"好的，我現在去拿{item or '東西'}。"
 
     def execute_granted(self, request, turn_id, emit):
@@ -473,16 +502,54 @@ class ChatNode(Node):
             result["say"] = result["spoken"] = opening + receipt["failure_say"]
         return result
 
-    def speaker_context(self, speech_ended_at=None, speech_ended_mono=None):
+    def speaker_context(self, speech_ended_at=None, speech_ended_mono=None, speech_started_mono=None):
+        """Who is speaking and from which side, judged over several seconds so it does not jump.
+
+        A spoken turn gets a new judgement over the whole utterance (the page: over the last seconds).
+        Only when that names nobody, the person this voice conversation already accepted (at first:
+        whoever said the wake word) stays, until Jarvis goes back to standby."""
         source = self.get_parameter('speaker_source').value
         if source == 'manual':
             return None
-        context = self.speaker_identity.snapshot(speech_ended_at=speech_ended_at, speech_ended_mono=speech_ended_mono,
-                                                 source=None if source == 'auto' else source,
-                                                 require_live_match=True)
+        cache, window, context = self.speaker_identity, None, None
+        if speech_ended_mono is not None and speech_started_mono is not None:
+            window = (speech_started_mono, speech_ended_mono + 0.3)
+        elif speech_ended_at is None and speech_ended_mono is None:
+            window = (time.monotonic() - cache.max_age, time.monotonic())
+        if window and source != 'mock':
+            context = cache.utterance(*window)
+        if context is None:
+            context = cache.snapshot(speech_ended_at=speech_ended_at, speech_ended_mono=speech_ended_mono,
+                                     source=None if source == 'auto' else source, require_live_match=True)
+        kept = self.conversation_speaker
+        if not kept and not context.get('user_id') and self.woken_at:
+            kept = cache.utterance(self.woken_at - 2.0, self.woken_at + 0.5)
+        if kept and not context.get('user_id'):
+            other = cache.leaning(*window, kept.get('profile_id') or kept['user_id']) if window else ''
+            area = (cache.side(*window) if window else '') or ('' if other else kept.get('location', ''))
+            context = dict(kept, location=area, delivery_location=WORK_AREA_DELIVERY.get(area, ''),
+                           timestamp=time.time(), status='recognized', kept=not other)
+            if other:
+                context.update(user_id=other, source='voice_detect')
+                context.pop('profile_id', None)
+        elif (kept and not context.get('location') and not context.get('delivery_location')
+              and context['user_id'] in (kept['user_id'], kept.get('profile_id'))):
+            # The same person as before, only the side was unclear this time.
+            context.update(location=kept.get('location', ''), delivery_location=kept.get('delivery_location', ''))
         # Per-profile similarities are for monitoring, not model input.
         context.pop('scores', None)
         return context
+
+    def voiceprint_running(self):
+        return (self.get_parameter('speaker_source').value != 'manual'
+                and self.count_publishers(RECOGNITION_TOPIC) > 0)
+
+    def known_voice(self, started, ended):
+        """One of the registered people was clearly heard in this recording."""
+        if started is None or ended is None:
+            return True
+        with self.lock:
+            return self.speaker_identity.utterance(started, ended + 0.3) is not None
 
     def receive_identity(self, msg, feature=None):
         try:
@@ -541,6 +608,10 @@ class ChatNode(Node):
         if not rclpy.ok():
             return
         with self.lock:
+            if phase in ("waiting_wake", "muted", "off", "error"):
+                self.conversation_speaker = self.woken_at = None  # standby: the next conversation starts anew
+            elif phase == "wake" and not fields.get("manual"):
+                self.woken_at = time.monotonic()
             session = self.sessions.get(sid)
             if session is None:
                 return
@@ -633,7 +704,87 @@ class ChatNode(Node):
             raise Rejected(response.error or "無法確認物品擁有者")
         return json.loads(response.result_json).get("objects", [])
 
-    def query(self, args, actor, text="", turn_id="", emit=None, sid="", ack=True):
+    def direction_settled(self, scope, text, actor):
+        """The user already chose this delivery side (or left it open) and says nothing else now."""
+        choice = self.delivery_choice.get(actor)
+        return bool(scope in DELIVERY_LOCATIONS and choice and choice["side"] in ("any", scope)
+                    and time.time() - choice["at"] <= DELIVERY_CHOICE_SEC and not delivery_mentions(traditional(text)))
+
+    def note_direction(self, actor, text, last_reply):
+        """Remember an answer to 「左交付區還是右交付區」; a new request for "the" delivery area asks again."""
+        side = chosen_side(text)
+        asked = "交付" in last_reply and "左" in last_reply and "右" in last_reply
+        if side and (asked or re.search(r"交付|左右|兩邊", text)):
+            self.delivery_choice[actor] = dict(side=side, at=time.time())
+        elif "交付" in text:
+            self.delivery_choice.pop(actor, None)
+
+    def direction_brief(self, actor):
+        choice = self.delivery_choice.get(actor)
+        if not choice or time.time() - choice["at"] > DELIVERY_CHOICE_SEC:
+            return ""
+        if choice["side"] == "any":
+            return ("使用者說左交付區或右交付區由你決定：要送到交付區時，你直接選 Place_L 或 Place_R 呼叫 place，不要再問左右。")
+        return (f"使用者剛才已經選了{PLACE_NAMES[choice['side']]}（{choice['side']}）：他接著要送的東西沒有另外說左右時就沿用，不要再問。")
+
+    def edit_record(self, args, actor, text, said_before=""):
+        """Delete / release an item's record, or give a newly registered item to its real owner."""
+        said = traditional(text)
+        if len(said) <= 8 and YES.match(re.sub(r"\s+", "", said)):
+            said = said_before + said  # 「好」 to Jarvis's own question
+        item = args["item"].removeprefix("我的")
+        if args["action"] == "remove":
+            delete = bool(re.search(r"移除|刪|清掉|取消登記|不用登記|不要登記", said))
+            explicit = bool(re.search(r"刪|紀錄|記錄|登記|資料", said))
+            taken = bool(re.search(r"拿走|帶走|收走|丟掉|丟了|不見", said))
+            if not delete and not taken:
+                raise Rejected("使用者沒有說要移除紀錄，也沒有說東西拿走了；請先問清楚。")
+            done = self.inventory_call("remove", item, json.dumps(dict(
+                delete=delete, taken=taken, explicit=explicit)), actor)
+            home, where = done.get("home_location"), done.get("previous_location")
+            if done["removed"]:
+                say = f"好，{done['name']}的紀錄我刪掉了" + (f"，{home} 空出來了。" if home else "。")
+                if where in STORAGE_SLOTS and not taken:
+                    say += f"東西如果還在 {where}，記得把它拿走。"
+            else:
+                say = f"好，我記下{done['name']}已經不在原來的地方了" + (f"，{home} 還是留給它。" if home else "。")
+            return dict(done, execution="updated_record", say=say, spoken="", physical_completion=False)
+        if not re.search(r"的|給|主人|物主|擁有|改成|登記", said):
+            raise Rejected("使用者沒有說要改物主；請先問清楚。")
+        req = Inventory.Request()
+        req.action, req.item, req.person, req.user_id, req.text = "set_owner", item, args["person"], actor, ""
+        done = self.call_inventory(req)
+        return dict(done, execution="updated_record", physical_completion=False)
+
+    def item_meant(self, session, actor):
+        """(name, owned by the speaker) for 「把它拿給我」, from this speaker's own history; None if unclear."""
+        with self.lock:
+            groups = copy.deepcopy(session.get("speaker_groups", {}).get(actor, []))
+        try:
+            found = spoken_requests.item_meant(groups, self.inventory_lookup("", "", actor), actor)
+        except Exception:
+            return None
+        return (found["name"], found.get("owner") == actor) if found else None
+
+    def put_away_plan(self, actor, text):
+        """「幫我把我的東西收好」 -> (explicit command, direct answer, other people's items left out).
+
+        Every item of the speaker is named, also those recorded in their slots: the arm's camera looks at the desk
+        and puts away what really lies there. Items recorded in a hand-over area are collected from there.
+        """
+        try:
+            rows = self.inventory_lookup("", "", actor)
+        except Exception:
+            return text, None, None
+        mine = [r for r in rows if r.get("owner") == actor and r.get("name")]
+        if not mine:
+            return text, None, None
+        others = [dict(object_id=r["object_id"], name=r["name"], location=r["location"],
+                       owner_name=self.coordinator.name(r.get("owner", "")))
+                  for r in rows if r.get("owner") != actor and r.get("location") in spoken_requests.OUT_LOCATIONS]
+        return "把我的" + "、".join(r["name"] for r in mine) + "放回原位", None, others
+
+    def query(self, args, actor, text="", turn_id="", emit=None, sid="", ack=True, said_before="", left_out=None):
         emit_fn = emit or (lambda *a, **k: None)
         arm_on = bool(self.get_parameter("arm_enabled").value)
         action_name = args.get("action", "")
@@ -641,7 +792,8 @@ class ChatNode(Node):
             away = args.get("status") == "away"
             self.coordinator.set_away(actor, away)
             emit_fn("presence", user_id=actor, away=away)
-            return dict(execution="updated_presence", user_id=actor, away=away)
+            return dict(execution="updated_presence", user_id=actor, away=away,
+                        say="好，你先去忙。" if away else "歡迎回來。")
         if action_name == "permission_reply":
             receipt = self.decide_request(args, actor, turn_id, emit_fn)
             emit_fn("action_result", action=action_name, result=receipt)
@@ -655,6 +807,10 @@ class ChatNode(Node):
             emit_fn("action_result", action=action_name, result=receipt)
             return receipt
         args = {key: args.get(key, "") for key in ("action", "item", "location", "person")}
+        if action_name in ("remove", "set_owner"):
+            receipt = self.edit_record(args, actor, text, said_before)
+            emit_fn("action_result", action=action_name, result=receipt)
+            return receipt
         if action_name in (*GATED_ACTIONS, "restore") and args["item"].strip():
             # Ownership is decided here, before anything is dispatched, never by the model.
             try:
@@ -668,11 +824,16 @@ class ChatNode(Node):
                 # matches, look the item up by name alone so the ownership check still applies.
                 found = self.inventory_lookup(args["item"], "", actor)
                 args["person"] = ""
-            if action_name == "restore" and args["location"]:
-                # A named destination is accepted only when it is the item's own home slot.
-                if {obj.get("home_location") for obj in found} != {args["location"]}:
-                    raise Rejected("歸位只能放回物品自己的預設位置；要放到別的位置請用 place，要改預設位置請用 set_home")
-                args["location"] = ""
+            if action_name in ("place", "restore") and args["location"] in STORAGE_SLOTS and found:
+                # Its own slot: put it away (no consent needed). Another slot: the owner decides where it lives.
+                own = {obj.get("home_location") for obj in found} == {args["location"]}
+                action_name = args["action"] = "restore" if own else "place"
+                if own:
+                    args["location"] = ""
+                elif any(obj.get("owner") != actor for obj in found):
+                    raise Rejected("只有物主能決定自己的東西要收在哪一格")
+            elif action_name == "restore" and args["location"]:
+                raise Rejected("歸位是放回收納格；要放到桌面或交付區請用 place")
             foreign = self.coordinator.foreign(actor, action_name, found)
             if foreign:
                 requests = self.coordinator.request_access(actor, args, text, foreign, sid, turn_id)
@@ -707,7 +868,11 @@ class ChatNode(Node):
             scope = lookup_scope(traditional(req.location))
             utterance = traditional(text)
             if req.action in ("pick", "place", "move"):
-                require_delivery_direction(scope, utterance)
+                if not self.direction_settled(scope, utterance, actor):
+                    try:
+                        require_delivery_direction(scope, utterance)
+                    except ValueError as error:
+                        raise Rejected(str(error)) from error  # nothing was dispatched
             elif req.action == "objects" and scope in (DELIVERY_GROUP, *DELIVERY_LOCATIONS):
                 mentions = delivery_mentions(utterance)
                 if mentions and scope not in mentions:
@@ -721,10 +886,14 @@ class ChatNode(Node):
             req.item = args["item"].removeprefix("我的")
             req.text = "把" + ("我的" if mine else "") + req.item + "的預設位置改為" + args["location"]
         if req.action == "move":
-            if not any(word in text for word in ("登記", "記錄", "紀錄")):
-                raise ValueError("move 只用於位置登記；實際搬運請使用 place")
+            if not (states_a_place(traditional(text)) or spoken_requests.stated_place(traditional(text))):
+                raise Rejected("move 只用來記下使用者說的位置；使用者要你搬東西時請使用 place")
         if req.action in ("pick", "grab"):
             req.text = "我 拿取 " + args["item"] + " " + args["person"]
+        if req.action in ("pick", "grab", "place", "restore") and len(split_items(args["item"])) == 1:
+            # 「從 A3 拿筆」: the place that was said comes before the one on record.
+            source = spoken_source(traditional(text), split_items(args["item"])[0], args["location"])
+            req.text += " 從" + source if source else ""
         look = None
         if req.action == "tidy" and arm_on and desk_act.tidy_look_wanted(self.arm_v1.snapshot()):
             # Messy desk: look first, so the record follows what the camera sees (never moves anything).
@@ -763,20 +932,40 @@ class ChatNode(Node):
             elif moving and ack:
                 spoken = self.acknowledgement(req.action, args["item"], tasks)
                 emit_fn("delta", field="content", text=spoken)
+            elsewhere = []  # 「我在 A1 沒有看到筆，再看看桌面。」: said while the arm goes to the next place
+
+            def arm_emit(kind, **fields):
+                emit_fn(kind, **fields)
+                if kind == "arm_next_place" and ack:
+                    line = desk_act.next_place_line(self.object_labels(actor).get(fields["object_id"]), **{
+                        key: fields[key] for key in ("looked", "next")})
+                    if line not in elsewhere:
+                        elsewhere.append(line)
+                        emit_fn("delta", field="content", text=line)
             receipt = finish_action(args, actor, turn_id, data,
                 lambda task: self.arm.publish(String(data=json.dumps(task, ensure_ascii=False))),
-                emit_fn, self.arm_v1.execute)
+                arm_emit, self.arm_v1.execute)
+            spoken += "".join(elsewhere)
             if isinstance(receipt, dict) and look:
                 receipt.update(look_offer=look.get("offer", ""), look_corrections=look.get("corrections", []),
                                gemini_calls=look.get("gemini_calls", 0))
                 if look.get("offer"):
                     self.desk_offers[actor] = time.time()
-            if isinstance(receipt, dict) and moving:
+            if isinstance(receipt, dict) and left_out and req.action == "restore":
+                receipt["left_for_others"] = left_out
+            if isinstance(receipt, dict) and (moving or receipt.get("store_result")):
                 receipt["spoken"] = spoken
                 labels = self.object_labels(actor)
-                receipt["labels"] = {t["object_id"]: labels[t["object_id"]] for t in tasks
-                                     if t.get("object_id") in labels}
-                self.attach_failure(receipt, args, actor, labels)
+                asked = (receipt.get("store_request") or {}).get("object_ids") or []
+                receipt["labels"] = {oid: labels[oid] for oid in [t.get("object_id") for t in tasks] + asked
+                                     if oid in labels}
+                places = self.recorded(actor)
+                receipt["recorded"] = {oid: places[oid] for oid in receipt["labels"] if oid in places}
+                receipt["lost"] = [oid for oid in asked if places.get(oid) == "UNKNOWN"]
+                receipt["home_changed"] = [r["home_changed"] for r in receipt.get("receipts") or []
+                                           if isinstance(r, dict) and r.get("home_changed")]
+                if moving:
+                    self.attach_failure(receipt, args, actor, labels, turn_id)
             return receipt
         snapshot = self.arm_v1.snapshot()
         return {**data, 'arm': {'arm_enabled': arm_on, **{key: snapshot.get(key) for key in (
@@ -787,6 +976,9 @@ class ChatNode(Node):
         """One Inventory service request outside the model's tool whitelist (register, vision_hints)."""
         req = Inventory.Request()
         req.action, req.item, req.location, req.person, req.user_id, req.text = action, item, "", "", actor, text
+        return self.call_inventory(req)
+
+    def call_inventory(self, req):
         if not self.inventory.wait_for_service(timeout_sec=2):
             raise RuntimeError("Inventory Service 尚未啟動")
         future = self.inventory.call_async(req)
@@ -799,6 +991,35 @@ class ChatNode(Node):
         if not response.ok:
             raise Rejected(response.error or "資料庫拒絕這個請求")
         return json.loads(response.result_json)
+
+    def real_arm(self):
+        """True when Jarvis drives the physical arm (not the 3D twin)."""
+        return bool(self.get_parameter("arm_enabled").value) and self.arm_v1.snapshot().get("simulated") is False
+
+    def arm_look_photo(self, actor, turn_id, emit, requested):
+        """(entry, how, reason) from the real arm's `look` at the desk: it saves each picture it takes.
+
+        The arm's `photo` command is switched off on site; `look` uses the taught pose above the desk.
+        """
+        receipt = self.arm_v1.look(actor, turn_id, emit, location="Workbrench")
+        if receipt.get("execution") != "completed":
+            failed = (receipt.get("receipts") or [{}])[-1]
+            return None, "", "手臂沒有完成拍照：" + arm_error_text(
+                failed.get("error") or failed.get("execution") or "未知原因")
+        folder = os.path.expanduser(os.getenv("PROJECT_A_ARM_SHOTS", "~/project_a_arm/vision/shots"))
+        try:
+            with os.scandir(folder) as files:
+                shots = [(f.stat().st_mtime, f.path) for f in files
+                         if f.name.startswith("look_") and f.name.endswith(".png")]
+            taken, path = max(shot for shot in shots if shot[0] >= requested)
+            with open(path, "rb") as handle:
+                image = handle.read()
+        except (OSError, ValueError) as error:
+            emit("vision_photo_missing", reason=str(error)[:200])
+            return None, "", "手臂拍了照，但照片沒有傳過來"
+        seen = ((receipt.get("look") or {}).get("areas") or {}).get("Workbrench") or {}
+        return dict(image=image, mime="image/png", source="arm_look", received_at=taken,
+                    measured=seen.get("detections") or []), "arm_look", ""
 
     def desk_photo(self, actor, turn_id, emit, requested):
         """(entry, how, reason): a picture newer than the request, or a fresh inbox fallback."""
@@ -825,22 +1046,31 @@ class ChatNode(Node):
             return entry, "inbox_latest", ""
         return None, "", reason + "，也沒有最近傳來的照片"
 
-    def attach_failure(self, receipt, args, actor, labels):
+    def attach_failure(self, receipt, args, actor, labels, turn_id=""):
         """A failed (or camera-unconfirmed) carry gets one fixed sentence and a voice follow-up offer."""
         try:
             rows = self.inventory_lookup("", "", actor)
         except Exception:
             rows = []
         owners = {row.get("object_id"): row.get("owner") for row in rows}
-        sentence, offer = desk_act.failure_reply(args, receipt, labels, owners, actor, dict(self.coordinator.names))
+        known_looks = set(labels)
+        if self.real_arm() and receipt.get("execution") not in ("completed", "simulated_completed"):
+            # Searching needs a stored appearance; without one only offer to try the same place again.
+            try:
+                known_looks = {h["object_id"] for h in self.inventory_call("vision_hints", "", "", actor)["objects"]
+                               if h.get("signature")}
+            except Exception:
+                known_looks = set()
+        sentence, offer = desk_act.failure_reply(args, receipt, labels, owners, actor, dict(self.coordinator.names),
+                                                 can_find=known_looks.__contains__)
         if not sentence and receipt.get("execution") in ("completed", "simulated_completed"):
             sentence = desk_act.unverified_note(receipt) or None
         if sentence:
             receipt["failure_say"] = sentence
         if offer:
-            self.arm_offers[actor] = {**offer, "at": time.time()}
-        else:
-            self.arm_offers.pop(actor, None)
+            self.arm_offers[actor] = {**offer, "at": time.time(), "turn": turn_id}
+        elif (self.arm_offers.get(actor) or {}).get("turn", "") != turn_id or not turn_id:
+            self.arm_offers.pop(actor, None)  # an offer for another item of this very request stays
 
     def desk_find(self, actor, turn_id, emit, name):
         """「找找看」: the arm looks at every area (or the desk only) and locates the item by signature."""
@@ -915,15 +1145,19 @@ class ChatNode(Node):
     def desk_scan(self, actor, turn_id, emit, given_name=""):
         requested = time.time()
         vision = scan.load_vision()
-        # Local perception first (desk_act); the whole-frame Gemini scan stays as the fallback.
+        # Real arm: Gemini reads the whole desk picture. Twin: local perception first (desk_act), with the
+        # whole-frame Gemini scan as the fallback.
+        real = self.real_arm()
+        take = self.arm_look_photo if real else self.desk_photo
         receipt = desk_act.desk_scan_turn(
-            actor, emit,
-            take_photo=lambda: self.desk_photo(actor, turn_id, emit, requested),
+            actor, emit, gemini_only=real,
+            take_photo=lambda: take(actor, turn_id, emit, requested),
             lookup_known=lambda: self.inventory_lookup("", "", actor),
             lookup_signed=lambda: self.inventory_call("vision_hints", "", "", actor).get("objects", []),
             register=lambda name, payload: self.inventory_call("register", name, payload, actor),
             observe=lambda payload: self.inventory_call("observe", "", payload, actor),
-            vision=vision, calibration=self.calibration.get(vision), owner_names=dict(self.coordinator.names),
+            vision=vision, calibration=scan.arm_view_calibration(vision) if real else self.calibration.get(vision),
+            owner_names=dict(self.coordinator.names),
             given_name=given_name, pending=self.desk_pending.get(actor))
         pending = receipt.pop("pending", None)
         if pending:
@@ -975,7 +1209,7 @@ class ChatNode(Node):
         return self.arm_v1.execute_control(command, actor, tid, emit_ctrl)
 
     def submit(self, sid, text, think, from_voice=False, event_id=None, legacy=False, speech_ended_at=None,
-               speaker=None, location="", speech_ended_mono=None):
+               speaker=None, location="", speech_ended_mono=None, speech_started_mono=None):
         if not isinstance(text, str) or not text.strip() or len(text) > 2000:
             raise ValueError("請輸入 1–2000 字")
         if not isinstance(think, bool):
@@ -1012,13 +1246,18 @@ class ChatNode(Node):
             session["turns"].append(dict(turn_id=tid, timestamp=time.time(), user=text.strip(), content="", thinking="",
                 error="", assistant_name=voice_name or session["assistant_name"]))
             context = None if session['bypass_speaker_identity'] else (
-                self.speaker_context(speech_ended_at, speech_ended_mono) if speech_ended_mono is not None
-                else self.speaker_context(speech_ended_at))
+                self.speaker_context(speech_ended_at, speech_ended_mono, speech_started_mono)
+                if speech_ended_mono is not None else self.speaker_context(speech_ended_at))
             if speaker is not None:
                 # Typed stand-in for a voiceprint: lets one text session play several speakers.
                 context = dict(user_id=speaker, status="recognized" if speaker else "unknown", source="typed",
                                location=location, azimuth_deg=None, timestamp=time.time(),
                                delivery_location={"A": "Place_L", "B": "Place_R"}.get(location, ""))
+            kept = bool(context and context.pop("kept", False))
+            # How this turn's person was found, for the operator; the model only gets the result.
+            session["turns"][-1]["speaker_basis"] = dict(kept=kept, votes=(context or {}).get("votes"))
+            if context:
+                context.pop("votes", None)
             session["turns"][-1]["speaker_context"] = context
             session["turns"][-1]["actor"] = context["user_id"] if context is not None else session["actor"]
             session['turns'][-1]['identity_source'] = ('typed_speaker' if speaker is not None else
@@ -1034,6 +1273,7 @@ class ChatNode(Node):
                 session = self.sessions[sid]
                 turn = session["turns"][-1]
                 actor, context = turn["actor"], turn["speaker_context"]
+                kept = turn.get("speaker_basis", {}).get("kept", False)
             if actor and context and context.get('source') == 'voice_detect':
                 from project_a_llm.voice_detect_launch import mapped_profile
                 profile = actor
@@ -1055,7 +1295,7 @@ class ChatNode(Node):
             name, inline_task = split_declaration_and_task(text)
             effective_text = text
             identity_reply = None
-            if context is not None and not actor and context.get('status') == 'unavailable':
+            if context is not None and (not actor and context.get('status') == 'unavailable' or kept and name):
                 # Voiceprint mode, but the voiceprint node delivers nothing (not running, microphones
                 # unplugged, or a PC without it): without this the conversation loops on "who are you?"
                 # because a spoken 「我是員工A」 is ignored in voiceprint mode. Fall back to the spoken
@@ -1078,6 +1318,9 @@ class ChatNode(Node):
                     if actor:
                         context = dict(context, user_id=actor, status='recognized', source='declared')
                         turn.update(actor=actor, speaker_context=context)
+            if from_voice and actor and context is not None:
+                with self.lock:
+                    self.conversation_speaker = dict(context)
             if name and context is None:
                 if actor:
                     if inline_task and resolve(name, [{'user_id': actor, 'name': ''}]) == actor:
@@ -1104,6 +1347,8 @@ class ChatNode(Node):
                 normalized = traditional(effective_text)
                 routed = apply_observed_delivery(normalized, target) if actor else normalized
                 item, owned = (self_delivery_item(normalized) if not delivery_mentions(normalized) else ("", False))
+                if item in spoken_requests.PRONOUNS and actor:
+                    item, owned = self.item_meant(session, actor) or (item, owned)
                 if item and self.query(dict(action='objects', item=item, location='', person=''), actor)['objects']:
                     if not actor:
                         identity_reply = '這一輪尚未確認聲紋身分，請再說一次。'
@@ -1116,6 +1361,9 @@ class ChatNode(Node):
                     if target:
                         emit("delivery_direction", area=context.get("location", ""), target_location=target,
                              source=context.get("source", "voice_detect"))
+            left_out = None
+            if actor and not identity_reply and spoken_requests.put_away_mine(traditional(effective_text)):
+                effective_text, identity_reply, left_out = self.put_away_plan(actor, effective_text)
             with self.lock:
                 # Freeze identity at submission; never mix speakers' histories.
                 if context is not None:
@@ -1150,7 +1398,9 @@ class ChatNode(Node):
                 history = [message for group in groups for message in group]
             emit("turn_start", model=self.model_name, history_turns=len(groups), actor=actor)
             extra_system, forced_call = "", None
+            last_reply = next((m.get("content") or "" for m in reversed(history) if m.get("role") == "assistant"), "")
             if actor:
+                self.note_direction(actor, traditional(effective_text), last_reply)
                 if not self.coordinator.names:
                     try:
                         self.coordinator.set_names(
@@ -1159,7 +1409,8 @@ class ChatNode(Node):
                         pass
                 self.coordinator.heard(actor)
                 extra_system = "\n".join(part for part in (
-                    self.inventory_brief(actor), self.coordinator.context_for(actor)) if part)
+                    self.inventory_brief(actor), self.coordinator.context_for(actor), self.direction_brief(actor),
+                    DESK_HINT if self.real_arm() else "") if part)
                 targets = self.coordinator.reply_targets(actor, effective_text)
                 decision = classify_reply(effective_text) if targets else ""
                 if decision:
@@ -1172,15 +1423,17 @@ class ChatNode(Node):
                         and time.time() - pending_scan.get("asked_at", 0) <= desk_act.PENDING_TTL_SEC):
                     # 「它叫剪刀」 answers the scan's 「它叫什麼」: register what was seen, no model call.
                     forced_call = dict(name="desk_scan", arguments=dict(name=desk_act.name_answer(effective_text)))
-                offered = self.desk_offers.get(actor)
+                # An offer is answered by the very next sentence; later a bare 「對」 answers something else.
+                offered = self.desk_offers.pop(actor, None)
                 if (forced_call is None and offered and time.time() - offered <= desk_act.OFFER_TTL_SEC
                         and desk_act.accepts_offer(effective_text)):
                     # 「好，登記起來」 accepts the tidy's 「要登記成你的嗎？」: run the registration act.
-                    self.desk_offers.pop(actor, None)
                     forced_call = dict(name="desk_scan", arguments={})
                 arm_offer = self.arm_offers.get(actor)
                 if forced_call is None and arm_offer and time.time() - arm_offer["at"] <= desk_act.FOLLOW_UP_TTL_SEC:
-                    kind = desk_act.follow_up_kind(effective_text, arm_offer.get("kind"))
+                    kind = desk_act.follow_up_kind(effective_text, arm_offer.get("kind"),
+                                                   just_asked=not arm_offer.get("passed"))
+                    arm_offer["passed"] = True
                     if kind:
                         # 「再試一次」/「找找看」 accepts the failed carry's offer: no model call.
                         self.arm_offers.pop(actor, None)
@@ -1212,9 +1465,11 @@ class ChatNode(Node):
                 group = [dict(role='user', content=text), dict(role='assistant', content=identity_reply)]
             else:
                 group = run_turn(self.model, history, effective_text, actor, think,
-                    lambda args, actor: self.query(args, actor, effective_text, event_id or tid, turn_emit, sid=sid),
+                    lambda args, actor: self.query(args, actor, effective_text, event_id or tid, turn_emit, sid=sid,
+                                                   said_before=last_reply, left_out=left_out),
                     turn_emit, voice=from_voice, speaker_context=context, assistant_name=turn["assistant_name"],
-                    extra_system=extra_system, forced_call=forced_call)
+                    extra_system=extra_system, forced_call=forced_call,
+                    item_rows=lambda: self.inventory_lookup("", "", actor))
                 if effective_text != text and group and group[0].get("role") == "user":
                     group[0]["content"] = text
             # Thinking is visible in the monitor but is not replayed as memory.

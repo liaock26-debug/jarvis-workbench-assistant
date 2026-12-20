@@ -15,7 +15,8 @@ export PROJECT_A_KWS_MODEL_DIR="${PROJECT_A_KWS_MODEL_DIR:-$HOME/.cache/project_
 export PROJECT_A_VOICE_SOURCE="${PROJECT_A_VOICE_SOURCE:-RDPSource}"
 # PROJECT_A_ASR_DEVICE left unset: worker picks cuda:0 when torch sees the GPU, else cpu.
 # --- end Jarvis voice env ---
-source /opt/ros/humble/setup.bash
+# lab-PC patch 2026-12-20: this machine has ROS 2 Jazzy only; Humble is still preferred when present.
+if [ -f /opt/ros/humble/setup.bash ]; then source /opt/ros/humble/setup.bash; else source /opt/ros/jazzy/setup.bash; fi
 project_a_build() {
   mkdir -p "$PROJECT_A_WS/data" && (cd "$PROJECT_A_WS" && colcon build --base-paths "$PROJECT_A_ROOT/src" \
     --symlink-install --packages-select workbench_interfaces project_a_arm_node project_a_llm "$@")

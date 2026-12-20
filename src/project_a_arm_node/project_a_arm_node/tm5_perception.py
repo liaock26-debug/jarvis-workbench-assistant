@@ -146,8 +146,250 @@ def _label(mask):
     return labels, current
 
 
+def flatten_flicker(image, reference):
+    """Cancel mains-light flicker: a rolling shutter brightens / darkens whole picture ROWS, which shows as
+    stripes on white paper and was detected as ~80x10 mm "objects".  Each row is rescaled by the median ratio to
+    the empty-bench photo over the pixels that are lit there; rows without enough lit pixels are left alone."""
+    img = np.asarray(image)
+    if reference is None or np.asarray(reference).shape != img.shape:
+        return image
+    ref = np.asarray(reference)[:, ::4, :3].astype(np.float32)
+    sub = img[:, ::4, :3].astype(np.float32)
+    lit = (ref.min(axis=2) > 60) & (ref.max(axis=2) < 250) & (sub.max(axis=2) < 250)
+    need = max(25, int(0.06 * lit.shape[1]))
+    gain = np.full(img.shape[0], np.nan, np.float32)
+    ratio = sub.sum(axis=2) / np.maximum(ref.sum(axis=2), 1.0)
+    for r in np.nonzero(lit.sum(axis=1) >= need)[0]:
+        gain[r] = np.median(ratio[r][lit[r]])
+    known = np.isfinite(gain)
+    if known.mean() < 0.02:
+        return image
+    pad = np.pad(np.where(known, gain, 1.0), 4, mode="edge")
+    smooth = np.median(np.stack([pad[i:i + len(gain)] for i in range(9)]), axis=0)
+    gain = np.where(known & (smooth > 0.8) & (smooth < 1.25), smooth, 1.0)
+    return np.clip(np.rint(img.astype(np.float32) / gain[:, None, None]), 0, 255).astype(np.uint8)
+
+
+# ---- lab patch 2026-12-20: sheets that were nudged after the empty-bench photo, and white items on white paper
+OUTLINE_STEP = 4          # work at 1/4 resolution (about 0.54 mm per pixel at the taught look height)
+OUTLINE_JOIN_MM = 4.0     # parts of one item closer than this belong together
+OUTLINE_CRISP = 7.0       # grey levels per quarter-resolution pixel that count as a crisp edge
+OUTLINE_MAX_MM = 230.0    # a grown outline longer than this is not one item: keep the original detection
+
+
+def align_reference(image, reference):
+    """The reference photo moved rigidly onto the sheets as they lie now (unchanged if that is not clearly better)."""
+    try:
+        import cv2
+    except ImportError:
+        return reference
+    if reference is None or np.asarray(reference).shape != np.asarray(image).shape:
+        return reference
+    k = OUTLINE_STEP
+    img, ref = np.ascontiguousarray(image), np.ascontiguousarray(reference)
+    size = (img.shape[1] // k, img.shape[0] // k)
+    a = cv2.resize(img, size, interpolation=cv2.INTER_AREA).mean(axis=2).astype(np.float32)
+    b = cv2.resize(ref, size, interpolation=cv2.INTER_AREA).mean(axis=2).astype(np.float32)
+    best, best_diff = reference, float(np.abs(a - b).mean())
+    centre = np.array([img.shape[1] / 2.0, img.shape[0] / 2.0, 1.0])
+    starts = [(0.0, 0.0)]
+    far = _sheet_shift(cv2, a, b)
+    if far is not None and math.hypot(*far) > 8.0:
+        starts.append(far)           # the sheet lies centimetres away from where it was: start from there
+    for dx, dy in starts:
+        m = np.array([[1, 0, dx], [0, 1, dy]], dtype=np.float32)
+        try:
+            score, m = cv2.findTransformECC(b, a, m, cv2.MOTION_EUCLIDEAN,
+                                            (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 200, 1e-6), None, 5)
+        except cv2.error:
+            continue
+        m[:, 2] *= k
+        move = float(np.linalg.norm(m @ centre - centre[:2]))
+        turn = abs(math.degrees(math.atan2(m[1, 0], m[0, 0])))
+        if score < 0.9 or move > (0.18 if dx or dy else 0.06) * img.shape[1] or turn > 8.0:
+            continue
+        out = cv2.warpAffine(ref, m, (ref.shape[1], ref.shape[0]), flags=cv2.INTER_LINEAR,
+                             borderMode=cv2.BORDER_REPLICATE)
+        diff = float(np.abs(a - cv2.resize(out, size, interpolation=cv2.INTER_AREA).mean(axis=2)).mean())
+        if diff < best_diff:
+            best, best_diff = out, diff
+            rigid = m
+    if best is reference or best_diff > 13.0:  # nothing better, or so much changed that fine-tuning would guess
+        return best
+    # A sheet that was lifted and put back lies slightly skewed or curled: let the printed lines settle too.
+    fine = rigid.copy()
+    fine[:, 2] /= k
+    try:
+        score, fine = cv2.findTransformECC(b, a, fine.astype(np.float32), cv2.MOTION_AFFINE,
+                                           (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 200, 1e-6), None, 3)
+    except cv2.error:
+        return best
+    stretch = np.linalg.svd(fine[:, :2], compute_uv=False)
+    fine[:, 2] *= k
+    if score < 0.9 or np.abs(stretch - 1.0).max() > 0.03 or np.linalg.norm(fine @ centre - rigid @ centre) > 25.0:
+        return best
+    out = cv2.warpAffine(ref, fine, (ref.shape[1], ref.shape[0]), flags=cv2.INTER_LINEAR,
+                         borderMode=cv2.BORDER_REPLICATE)
+    diff = float(np.abs(a - cv2.resize(out, size, interpolation=cv2.INTER_AREA).mean(axis=2)).mean())
+    return out if diff < best_diff else best
+
+
+def _sheet_shift(cv2, now, was, level=70.0, pad=110):
+    """(dx, dy) in quarter-resolution pixels between the bright paper in two pictures, or None if unclear."""
+    masks = [(cv2.GaussianBlur(g, (5, 5), 0) > level).astype(np.float32) for g in (now, was)]
+    if any(not 0.03 < m.mean() < 0.97 for m in masks):
+        return None
+    big = cv2.copyMakeBorder(masks[0], pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    _lo, score, _at, (x, y) = cv2.minMaxLoc(cv2.matchTemplate(big, masks[1], cv2.TM_CCOEFF_NORMED))
+    return (float(x - pad), float(y - pad)) if score > 0.8 else None
+
+
+def _item_edge(ratio, neutral, step):
+    """Index where the item starts, walking inward: a shadow darkens gradually and has no colour; skip that ramp."""
+    n = len(ratio)
+    start = next((i for i in range(n) if abs(ratio[i] - 1.0) > 0.06 or not neutral[i]), None)
+    if start is None:
+        return None
+    i = start
+    while i + 1 < n and (i - start) * step < 12.0 and neutral[i]:
+        fall = (ratio[i] - ratio[i + 1]) / step
+        if fall < -0.02 or fall > 0.15:      # brighter again, or a sudden drop: the item itself
+            break
+        i += 1
+    return i if (i - start) * step >= 2.0 else start
+
+
+def grip_line(image, calib, reference, d):
+    """(shift along the closing direction, width) of the item where the fingers close, without its shadow."""
+    import cv2
+    a = math.radians(d["yaw_deg"])
+    u, n = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    half, step = d["width_mm"] / 2.0 + 4.0, 0.5
+    s, t = np.arange(-half, half + step, step), np.arange(-8.0, 8.5, 1.0)
+    pts = np.asarray(d["center_mm"], float) + s[:, None, None] * u + t[None, :, None] * n
+    q = np.c_[pts.reshape(-1, 2), np.ones(len(s) * len(t))] @ np.linalg.inv(calib.H).T
+    uv = (q[:, :2] / q[:, 2:]).astype(np.float32).reshape(len(s), len(t), 2)
+
+    def sample(im):
+        return cv2.remap(cv2.GaussianBlur(np.ascontiguousarray(im), (0, 0), 2), uv[..., 0], uv[..., 1],
+                         cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).astype(float)
+    now, was = sample(image), np.maximum(sample(reference), 8.0)
+    if np.median(was.mean(axis=2)) < 60:
+        return None
+    by_channel = np.median(now / was, axis=1)
+    ratio = by_channel.mean(axis=1)
+    neutral = by_channel.max(axis=1) - by_channel.min(axis=1) < 0.12
+    lo, hi = _item_edge(ratio, neutral, step), _item_edge(ratio[::-1], neutral[::-1], step)
+    if lo is None or hi is None:
+        return None
+    left, right = float(s[lo]), float(s[::-1][hi])
+    if right - left < 0.5 * d["width_mm"] or right - left > d["width_mm"] + 2.0:
+        return None
+    return (left + right) / 2.0, right - left
+
+
+def complete_outlines(image, calib, reference, dets):
+    """Grow every detection to the full outline of its item and merge detections that are parts of the same item."""
+    try:
+        import cv2
+    except ImportError:
+        return dets
+    if not dets or reference is None or np.asarray(reference).shape != np.asarray(image).shape:
+        return dets
+    k = OUTLINE_STEP
+    size = (image.shape[1] // k, image.shape[0] // k)
+    a = cv2.resize(np.ascontiguousarray(image), size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    b = cv2.resize(np.ascontiguousarray(reference), size, interpolation=cv2.INTER_AREA).astype(np.float32)
+    diff = cv2.GaussianBlur(np.abs(a - b).max(axis=2), (0, 0), 1.0)
+    grey = b.mean(axis=2)
+    box = np.ones((5, 5), np.uint8)
+    diff -= cv2.dilate(grey, box) - cv2.erode(grey, box)          # printed lines and sheet edges do not count
+    sheet = cv2.erode((grey > 60).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    if sheet.mean() < 0.02:
+        return dets
+    level = float(np.median(diff[sheet]))
+    limit = max(9.0, level + 6.0 * 1.4826 * float(np.median(np.abs(diff[sheet] - level))))
+    centre = np.array([image.shape[1] / 2.0, image.shape[0] / 2.0])
+    p = calib.to_mm(np.array([centre, centre + [k, 0.0]]))
+    mm_px = max(1e-6, float(np.linalg.norm(p[1] - p[0])))
+    mask = ((diff > limit) & sheet).astype(np.uint8)
+    # a shadow fades out, an item ends in a crisp edge: only crisp pixels (and the detection itself) set the size
+    now, was = a.mean(axis=2), cv2.GaussianBlur(grey, (0, 0), 0.8)
+    soft = cv2.GaussianBlur(now, (0, 0), 0.8)
+    slope = np.hypot(cv2.Sobel(soft, cv2.CV_32F, 1, 0, scale=0.125), cv2.Sobel(soft, cv2.CV_32F, 0, 1, scale=0.125))
+    before = np.hypot(cv2.Sobel(was, cv2.CV_32F, 1, 0, scale=0.125), cv2.Sobel(was, cv2.CV_32F, 0, 1, scale=0.125))
+    crisp = slope - 1.5 * cv2.dilate(before, box) > OUTLINE_CRISP
+    seeds = np.zeros(mask.shape, np.uint8)
+    to_px = np.linalg.inv(calib.H)
+    outlines = []
+    for d in dets:
+        q = np.c_[np.asarray(d["polygon_mm"], float), np.ones(len(d["polygon_mm"]))] @ to_px.T
+        poly = np.round(q[:, :2] / q[:, 2:] / k).astype(np.int32)
+        outlines.append(poly)
+        cv2.fillPoly(mask, [poly], 1)
+        cv2.fillPoly(seeds, [poly], 1)
+    r = max(1, int(round(OUTLINE_JOIN_MM / 2.0 / mm_px)))
+    disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+    _n, labels = cv2.connectedComponents(cv2.morphologyEx(mask, cv2.MORPH_CLOSE, disc))
+    groups = {}
+    for i, poly in enumerate(outlines):
+        inside = np.zeros(mask.shape, np.uint8)
+        cv2.fillPoly(inside, [poly], 1)
+        found = labels[(inside > 0) & (labels > 0)]
+        groups.setdefault(int(np.bincount(found).argmax()) if len(found) else -1 - i, []).append(i)
+    out = []
+    for lab, members in groups.items():
+        main = max((dets[i] for i in members), key=lambda d: d["area_mm2"])
+        if lab < 0:
+            out.append(main)
+            continue
+        solid = ((labels == lab) & (mask > 0) & (crisp | (seeds > 0))).astype(np.uint8)
+        _m, parts, stats, _c = cv2.connectedComponentsWithStats(solid, connectivity=8)
+        small = np.nonzero(stats[:, cv2.CC_STAT_AREA] < 4)[0]
+        solid[np.isin(parts, small)] = 0
+        ys, xs = np.nonzero(solid)
+        if len(xs) < 6:
+            out.append(main)
+            continue
+        mm = calib.to_mm(np.c_[(xs + 0.5) * k, (ys + 0.5) * k])
+        (cx, cy), (w, h), deg = cv2.minAreaRect((mm - mm.mean(axis=0)).astype(np.float32))
+        mid = mm.mean(axis=0) + [cx, cy]
+        length, width, axis = (w, h, deg) if w >= h else (h, w, deg + 90.0)
+        if length > OUTLINE_MAX_MM or width < 1.0:
+            out.extend(dets[i] for i in members)
+            continue
+        d = dict(main)
+        d["center_mm"] = [round(float(mid[0]), 1), round(float(mid[1]), 1)]
+        d["length_mm"], d["width_mm"] = round(float(length), 1), round(float(width), 1)
+        d["yaw_deg"] = None if length < 1.15 * width else round(norm_yaw(axis + 90.0), 1)
+        t = math.radians(axis)
+        u, v = np.array([math.cos(t), math.sin(t)]) * length / 2, np.array([-math.sin(t), math.cos(t)]) * width / 2
+        d["polygon_mm"] = [[float(c) for c in mid + s1 * u + s2 * v] for s1, s2 in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        if d["yaw_deg"] is not None and d["width_mm"] >= 14.0:
+            grip = grip_line(image, calib, reference, d)
+            if grip is not None:
+                a0 = math.radians(d["yaw_deg"])
+                mid = mid + grip[0] * np.array([math.cos(a0), math.sin(a0)])
+                d["center_mm"] = [round(float(mid[0]), 1), round(float(mid[1]), 1)]
+                d["width_mm"] = round(grip[1], 1)
+        px = to_px @ np.array([mid[0], mid[1], 1.0])
+        d["center_px"] = [round(float(px[0] / px[2]), 1), round(float(px[1] / px[2]), 1)]
+        if isinstance(d.get("signature"), list) and len(d["signature"]) >= 8:
+            d["signature"] = [*d["signature"][:6], d["length_mm"], d["width_mm"]]
+        out.append(d)
+    return sorted(out, key=lambda d: -d["area_mm2"])
+
+
 def detect(image, calib, reference=None, *, min_area_mm2=150.0, threshold=40, step=2):
     """List of detection dicts (see module doc). `image` uint8 HxWx3 RGB; `calib` a Homography."""
+    reference = align_reference(image, reference)
+    image = flatten_flicker(image, reference)
+    found = _detect_parts(image, calib, reference, min_area_mm2=min_area_mm2, threshold=threshold, step=step)
+    return complete_outlines(image, calib, reference, found)
+
+
+def _detect_parts(image, calib, reference=None, *, min_area_mm2=150.0, threshold=40, step=2):
     if _dv is not None and hasattr(_dv, "detect_local") and BACKEND["use"]:
         try:
             return [_as_dict(d) for d in _dv.detect_local(image, calib, reference, min_area_mm2=min_area_mm2)]

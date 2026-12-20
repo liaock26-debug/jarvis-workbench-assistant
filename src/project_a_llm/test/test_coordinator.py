@@ -78,9 +78,10 @@ def test_presence_uses_window_and_away_flag():
 def test_foreign_only_gates_taking_someone_elses_item():
     broker, _ = make()
     assert broker.foreign("U_B", "pick", [PEN, TAPE]) == [PEN]
-    for action in ("grab", "place", "move"):
+    for action in ("grab", "place"):
         assert broker.foreign("U_B", action, [PEN]) == [PEN]
-    for action in ("restore", "tidy", "objects", "set_home"):
+    # "move" only corrects the record ("the pen is on the desk"): nothing is taken from anybody
+    for action in ("restore", "tidy", "objects", "set_home", "move"):
         assert broker.foreign("U_B", action, [PEN]) == []
     assert broker.foreign("U_A", "pick", [PEN, ERASER]) == []
     assert broker.foreign("", "pick", [PEN]) == []

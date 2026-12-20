@@ -179,10 +179,11 @@ def emit(phase, **fields):
 
 class SpeechEnd(float):
     """Wall-clock time the speech ended (as before) that also carries the same instant on WSL's
-    monotonic clock, which voiceprint matching uses: WSL's wall clock can be stepped mid-turn."""
-    def __new__(cls, wall, mono):
+    monotonic clock, which voiceprint matching uses: WSL's wall clock can be stepped mid-turn.
+    ``started_mono``: when the recorded words began, on that same clock."""
+    def __new__(cls, wall, mono, started_mono=None):
         value = super().__new__(cls, wall)
-        value.mono = mono
+        value.mono, value.started_mono = mono, started_mono
         return value
 
 
@@ -359,7 +360,11 @@ class AudioInput:
         if 0.0005 <= peak < 0.35:
             gain = min(45.0, 0.48 / peak)
             utterance = np.clip(utterance * gain, -1.0, 1.0)
-        return utterance, SpeechEnd(time.time() - silence * 0.1, time.monotonic() - silence * 0.1)
+        now = time.monotonic()
+        began = getattr(self, "speech_began", None)  # earlier than the length says when this pass ran late
+        started = now - len(chunks) * 0.1
+        return utterance, SpeechEnd(time.time() - silence * 0.1, now - silence * 0.1,
+                                    started if began is None else min(started, began))
 
     def capture(self, timeout=15, *, use_wake_buffer=True, settings=None, on_partial=None, on_endpoint=None,
                 forced=False, pressed_at=None):
@@ -430,7 +435,7 @@ class AudioInput:
         frames_seen = 0
         max_rms = 0.0
         started = time.monotonic()
-        speech_started = None
+        speech_started = self.speech_began = None
         last_frame_at = started
         last_partial = 0.0
         partial_every = float(os.getenv("PROJECT_A_ASR_PARTIAL_SECONDS", "0.8"))
@@ -472,7 +477,7 @@ class AudioInput:
                 heard.clear()
                 voiced = silence = 0
                 max_rms = 0.0
-                speech_started = last_loud_at = None
+                speech_started = last_loud_at = self.speech_began = None
                 early_checked = hold_wanted = hold_used = likely_end = False
                 end_silence = base_silence
                 stable_text = stable_since = None
@@ -525,6 +530,7 @@ class AudioInput:
                         preroll = len(pre) - min_frames
                         silence = 0
                         speech_started = last_loud_at = last_frame_at
+                        self.speech_began = speech_started - min_frames * 0.1
                         emit("recording")
                 else:
                     chunks.append(raw)
@@ -916,6 +922,7 @@ def main():
                     text=text,
                     speech_ended_at=speech_ended_at,
                     speech_ended_mono=getattr(speech_ended_at, "mono", None),
+                    speech_started_mono=getattr(speech_ended_at, "started_mono", None),
                     duration_ms=asr_ms,
                     asr_ms=asr_ms,
                     endpoint_ms=timing.get("endpoint_ms"),

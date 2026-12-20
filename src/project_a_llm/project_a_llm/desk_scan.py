@@ -107,6 +107,53 @@ def same_registered(obj, row, xy_mm=None):
     return True  # same name and colour on the desk, no position to tell them apart
 
 
+LOOKS_LIMIT = 1.2  # measured 2026-12-20: right items cost 0.01-0.93, a 32 mm block taken for the eraser 1.89
+LOOKS_MIN_CONFIDENCE = 0.8  # an outline merged with a printed line is less filled than this
+
+
+def item_looks(path=None):
+    """object_id -> size and colour ranges the arm learned while carrying the item ({} without them)."""
+    path = os.path.expanduser(path or os.getenv("PROJECT_A_ITEM_LOOKS", "~/project_a_arm/vision/item_looks.json"))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            items = json.load(handle)["items"]
+        return items if isinstance(items, dict) else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def look_cost(seen, look):
+    """How far an outline the arm measured is from an item's learned size and colour (0 = the same)."""
+    try:
+        off = [max(low - value, value - high, 0.0) for value, (low, high) in (
+            (seen["length_mm"], look["length_mm"]), (seen["width_mm"], look["width_mm"]))]
+        colour = math.dist(seen["signature"][:3], look["rgb"])
+        return math.sqrt((off[0] / 25) ** 2 + (off[1] / 5) ** 2 + (0.8 * colour / 60) ** 2)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def impostors(detections, known, plan_for, measured, looks):
+    """{object_id: cost} of matches that cannot be right: the thing on the desk has another size or colour.
+
+    Only for items recorded somewhere else; ``measured`` are the arm's own outlines of the same picture.
+    """
+    by_id = {row.get("object_id"): row for row in known or []}
+    wrong = {}
+    for obj in detections:
+        oid = obj.get("match") if isinstance(obj, dict) else None
+        if not oid or oid not in looks or (by_id.get(oid) or {}).get("location") in (None, DESK):
+            continue
+        xy = (plan_for(obj) or {}).get("xy_mm")
+        near = [d for d in measured or [] if _close(xy, d.get("center_mm"), 40)
+                and (d.get("confidence") or 0) >= LOOKS_MIN_CONFIDENCE]
+        if near:
+            cost = look_cost(min(near, key=lambda d: math.dist(xy, d["center_mm"])), looks[oid])
+            if cost is not None and cost > LOOKS_LIMIT:
+                wrong[oid] = round(cost, 2)
+    return wrong
+
+
 def classify(detections, known, registered, *, minimum=None, plan_for=None):
     """Sort detections into decisions, in the order they should be spoken.
 
@@ -264,9 +311,9 @@ def compose_reply(decisions, results, actor, owner_names, *, calibrated=True):
         clauses.append((0, "我已經登記成你的" + ("，" + "，".join(
             f"{r['name']}{'之後會收在' if i == 0 else '收在'} {r['home_location']}" for i, r in enumerate(slots))
             if slots else "") + "。", False))
-        unknown = [r["name"] for _, r in homeless if r.get("graspable") is None]
+        unknown = [r["name"] for _, r in homeless if r.get("graspable") is None and not r.get("zone_full")]
         refused = [(d, r) for d, r in homeless if r.get("graspable") is False]
-        full = [r["name"] for _, r in homeless if r.get("graspable") is True]
+        full = [r["name"] for _, r in homeless if r.get("graspable") is True or r.get("zone_full")]
         if unknown:
             clauses.append((1, ("相機還沒校正，" if not calibrated else f"{some(unknown, 2)}不確定能不能夾，")
                             + "先不安排收納格。", True))
@@ -385,8 +432,39 @@ def memory_note(decisions, results, known, owner_names):
     return "".join(parts), on_desk, elsewhere
 
 
+def refresh_positions(decisions, registered_rows, plan_for, observe, emit, seen_at=None, known=()):
+    """Camera-registered items seen again on the desk: keep their position fresh for the arm.
+
+    An item whose place was lost (UNKNOWN, e.g. after a tidy that missed it) is on the desk again once
+    the camera sees it there. An item recorded in a slot keeps its record.
+    """
+    mine = {row.get("object_id") for row in registered_rows or []}
+    seen, found = [], []
+    for d in decisions:
+        if (d["kind"] not in ("known", "duplicate") or d.get("db_location") not in (DESK, "UNKNOWN")
+                or d.get("object_id") not in mine):
+            continue
+        plan = plan_for(d["detection"])
+        if plan and plan.get("xy_mm"):
+            seen.append(dict(object_id=d["object_id"], location=DESK, xy_mm=plan["xy_mm"],
+                             yaw_deg=plan.get("yaw_deg"), seen_at=seen_at))
+            found.append(d)
+    if not seen:
+        return
+    try:
+        observe(json.dumps(dict(seen=seen, looked=[], mark_missing=False), ensure_ascii=False))
+    except Exception as error:  # the scan's answer is still right without it
+        emit("vision_refresh_failed", reason=str(error)[:200])
+        return
+    for d in found:
+        d["db_location"] = DESK
+        for row in known or ():
+            if row.get("object_id") == d["object_id"]:
+                row["location"] = DESK
+
+
 def run_scan(actor, emit, *, take_photo, lookup_known, lookup_registered, register, vision, calibration,
-             owner_names):
+             owner_names, observe=None):
     """The whole "look at the desk" turn, with every I/O step injected (the chat node passes ROS calls).
 
     take_photo() -> (entry|None, how, reason); lookup_known() / lookup_registered() -> rows;
@@ -436,6 +514,28 @@ def run_scan(actor, emit, *, take_photo, lookup_known, lookup_registered, regist
         except Exception as error:
             return dict(graspable=False, reason=str(error))
 
+    looks, dropped = item_looks() if image.get("measured") else {}, set()
+    for _ in range(2):
+        not_it = impostors(detections, known, plan_for, image.get("measured"), looks)
+        if not not_it:
+            break
+        emit("vision_match_dropped", costs=not_it)
+        dropped |= set(not_it)
+        # Its first choice was wrong, so things lying in a slot are no better guesses: offer only what it
+        # matched to the other objects and what is on the desk or lost. The new thing then gets its own name.
+        kept = {obj.get("match") for obj in detections if isinstance(obj, dict)}
+        try:
+            again = vision.detect(image["image"], image.get("mime") or "image/jpeg", known=[
+                {key: row.get(key) for key in ("object_id", "name", "owner", "location")} for row in known
+                if row.get("object_id") not in dropped
+                and (row.get("object_id") in kept or row.get("location") in (DESK, "UNKNOWN"))])
+            detections = again["objects"] if isinstance(again.get("objects"), list) else detections
+        except Exception as error:
+            emit("vision_recheck_failed", reason=str(error)[:200])
+            break
+    dropped |= set(impostors(detections, known, plan_for, image.get("measured"), looks)) if dropped else set()
+    detections = [dict(obj, match=None) if isinstance(obj, dict) and obj.get("match") in dropped else obj
+                  for obj in detections]
     decisions = classify(detections, known, registered_rows, plan_for=plan_for)
     kinds = [d["kind"] for d in decisions]
     emit("vision_result", ok=True, model=result.get("model"), elapsed_ms=result.get("elapsed_ms"),
@@ -444,6 +544,8 @@ def run_scan(actor, emit, *, take_photo, lookup_known, lookup_registered, regist
          matches=[d.get("object_id") for d in decisions],
          known=kinds.count("known"), new=kinds.count("new"), duplicate=kinds.count("duplicate"),
          uncertain=kinds.count("uncertain"))
+    if observe and calibration is not None:
+        refresh_positions(decisions, registered_rows, plan_for, observe, emit, image.get("received_at"), known)
     results = {}
     for index, decision in enumerate(decisions):
         if decision["kind"] != "new":
@@ -575,6 +677,44 @@ def make_inbox():
         return CameraInbox()
     except ImportError:
         return StandInInbox()
+
+
+def moved_homography(matrix, pose_from, pose_to, rz_sign=1.0):
+    """Pixel -> desk mm after the camera moved with the tool between two straight-down poses (same height)."""
+    turn = math.radians(rz_sign * (pose_to[5] - pose_from[5]))
+    c, s = math.cos(turn), math.sin(turn)
+    tx = pose_to[0] - c * pose_from[0] + s * pose_from[1]
+    ty = pose_to[1] - s * pose_from[0] - c * pose_from[1]
+    a, b, w = [[float(v) for v in row] for row in matrix]
+    return [[c * x - s * y + tx * z for x, y, z in zip(a, b, w)],
+            [s * x + c * y + ty * z for x, y, z in zip(a, b, w)], w]
+
+
+def arm_view_calibration(vision, location=DESK, site_path=None):
+    """Calibration of the picture the real arm's `look` takes of ``location``, from the arm's own site file.
+
+    Returns None when the arm has no usable calibration: items are then registered without a position.
+    """
+    path = os.path.expanduser(site_path or os.getenv("PROJECT_A_ARM_SITE", "~/project_a_arm/tm5_site.json"))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            site = json.load(handle)
+        perception = site["perception"]
+        view = perception["looks"][site["areas"][location]["look"]]
+        with open(os.path.join(os.path.dirname(path), os.path.expanduser(view["calibration"])),
+                  encoding="utf-8") as handle:
+            data = json.load(handle)
+        pose, taken = view["pose"], data["pose"]
+        pose = site["photo_pose"] if pose == "photo" else site["home"] if pose == "home" else pose
+        if abs(pose[2] - taken[2]) > 5.0:  # another height is another scale
+            return None
+        matrix = moved_homography(data["matrix"], taken, pose, perception.get("rz_sign") or 1.0)
+        width, height = data["image_size"]
+        corners = [(0, 0), (width, 0), (width, height), (0, height)]
+        plain = vision.Calibration(matrix)
+        return vision.Calibration(matrix, corners, [plain.to_table(*p) for p in corners], [width, height])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return None
 
 
 class CalibrationCache:

@@ -81,6 +81,17 @@ def delivery_mentions(text):
     return found
 
 
+ANY_SIDE = re.compile(r"隨機|隨便|隨意|都可以|都行|都好|哪一?(?:邊|側|個)都|你(?:自己|來|幫我)?(?:決定|選|挑|分配|安排)|看你")
+
+
+def chosen_side(text):
+    """The delivery area an answer settles: its ID, "any" (「左右你隨機分配」) or "" when it settles none."""
+    if ANY_SIDE.search(text):
+        return "any"
+    sides = delivery_mentions(text) & set(DELIVERY_LOCATIONS)
+    return next(iter(sides)) if len(sides) == 1 else ""
+
+
 def apply_observed_delivery(text, target):
     """Fill an unqualified delivery destination while preserving an explicitly spoken side."""
     if target not in DELIVERY_LOCATIONS or delivery_mentions(text) != {DELIVERY_GROUP}:

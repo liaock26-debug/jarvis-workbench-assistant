@@ -20,6 +20,10 @@ header h1{font-size:15px;margin:0 6px 0 0;white-space:nowrap}
 .dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
 #focusBar{padding:3px 10px;font-weight:700;font-size:13px;text-align:center;background:#14532d;color:#dcfce7}
 #focusBar.off{padding:10px;font-size:17px;background:#b91c1c;color:#fff}
+#talkBar{display:none;padding:8px 10px;font-weight:800;font-size:20px;text-align:center}
+#talkBar.now{display:block;background:#22c55e;color:#04210f}
+#talkBar.rec{display:block;background:#0b1017;color:#22c55e;box-shadow:inset 0 0 0 2px #22c55e}
+#talkBar.wait,#talkBar.off{display:block;background:#1b2532;color:var(--muted);font-size:14px;font-weight:600;padding:4px 10px}
 #banner{display:none;padding:6px 10px;font-weight:600}
 #banner.show{display:block}#banner.info{background:#1e3a5f}#banner.warn{background:#7c4a03}#banner.bad{background:#7f1d1d}#banner.ok{background:#14532d}
 #errors{display:none;margin:8px 10px;padding:8px 10px;border:2px solid var(--bad);border-radius:6px;background:#2a0f12}
@@ -46,6 +50,17 @@ main{flex:1;overflow-y:auto;padding:4px 6px 8px}
 .cue.fail{border-color:var(--bad)}
 .cue .tag{font-size:11px;padding:0 4px;border-radius:3px;background:#334155;margin-left:4px}
 .fb .cue{border-style:dashed;border-color:#475569}
+#typed{display:flex;gap:6px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);background:#121a24}
+#typed .who{display:flex;border:1px solid #475569;border-radius:6px;overflow:hidden;flex:none}
+#typed .who button{border:0;padding:7px 10px;font:700 13px/1 inherit;font-family:inherit;background:transparent;color:var(--muted);cursor:pointer}
+#typed .who button[aria-pressed=true]{color:#0b1017}
+#typed .who button[data-u=U_A][aria-pressed=true]{background:var(--a)}
+#typed .who button[data-u=U_B][aria-pressed=true]{background:var(--b)}
+#typedText{flex:1;min-width:0;padding:7px 10px;border:1px solid #475569;border-radius:6px;background:#0b1017;color:#fff;font:15px/1.3 inherit;font-family:inherit}
+#typedText:focus{outline:2px solid var(--accent);border-color:var(--accent)}
+#typedSend{flex:none;padding:8px 14px;border:0;border-radius:6px;background:var(--accent);color:#fff;font:700 14px/1 inherit;font-family:inherit;cursor:pointer}
+#typedSend:disabled{opacity:.5}
+#focusBar.typing{background:#1e3a5f;color:#dbeafe}
 footer{background:var(--panel);border-top:1px solid var(--line);padding:5px 8px;font-size:12px}
 footer .row{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
 footer .g{color:var(--muted)}
@@ -56,7 +71,7 @@ footer .ov{color:#fde68a}
 @media print{
  :root{--bg:#fff;--panel:#fff;--text:#000;--muted:#444;--line:#999}
  body{overflow:visible;height:auto;display:block}
- header .lights,#status,#banner,.wired{display:none}
+ header .lights,#status,#banner,#typed,.wired{display:none}
  main{overflow:visible}
  .cue{break-inside:avoid;border:1px solid #bbb}
  .cue.next,.cue.sent{opacity:1;background:none;box-shadow:none}
@@ -79,6 +94,7 @@ footer .ov{color:#fde68a}
     <span class="light" id="lArm"><span class="dot"></span>手臂</span>
   </div>
 </header>
+<div id="talkBar" role="status"></div>
 <div id="banner"></div>
 <div id="errors"><b>⚠ 提示詞檔案有問題（按鍵暫停使用）：</b><ul id="errList"></ul><div id="errPath" class="g"></div>改好存檔後按 <kbd>F5</kbd> 重新載入。</div>
 <section id="status">
@@ -87,12 +103,18 @@ footer .ov{color:#fde68a}
   <span class="k">手臂</span><span class="v" id="arm">—</span>
   <span class="k">借用請求</span><span class="v" id="pending">無</span>
 </section>
+<form id="typed" autocomplete="off">
+  <span class="who" role="group" aria-label="誰在說話"><button type="button" data-u="U_A">員工A</button><button type="button" data-u="U_B">員工B</button></span>
+  <input id="typedText" maxlength="500" placeholder="自己打一句話給 Jarvis，按 Enter 送出（按 / 跳到這裡）" aria-label="自己打一句話給 Jarvis">
+  <button id="typedSend" type="submit">送出</button>
+</form>
 <main id="list"></main>
 <footer>
   <div class="row">
     <span><kbd>Enter</kbd>/<kbd>→</kbd> 送出下一句（語音模式要按兩下）</span>
     <span><kbd>↑</kbd><kbd>↓</kbd> 移動（不送出）</span>
     <span>或直接按每句前面的鍵</span>
+    <span><kbd>/</kbd> 自己打字</span>
     <span><kbd>L</kbd> 重送上一句</span>
     <span><kbd>V</kbd> 語音 ↔ 按鍵（麥克風靜音）</span>
     <span><kbd>空白</kbd> 直接說（語音模式）</span>
@@ -270,7 +292,22 @@ async function poll(){
 }
 let discord=null;
 async function pollDiscord(){try{discord=await api('/api/discord')}catch(_){discord=null}}
+// May the person talk now? Same words as on /stage.
+function talkSign(v){
+ if(!v||!v.active)return ['',''];
+ if(v.muted||v.phase==='muted')return ['off','麥克風關閉中'];
+ const p=v.phase||'',n=v.listen_seconds_left;
+ if(p==='listening'||p==='empty'||p==='awakened')return ['now','🎤 請說話，我在聽'+(n==null?'':`（${n} 秒）`)];
+ if(p==='recording')return ['rec','● 正在聽你說…'];
+ if(/^(speaking|notice|progress_speech|interruption_reply|barge_stop)/.test(p))return ['wait','等我說完，就換你說'];
+ if(/^(recognizing|transcript|processing|waiting_busy)$/.test(p))return ['wait','聽到了，處理中…'];
+ if(/^(waiting_wake|idle_timeout|noisy_wake_only|task_finished|wake_ready)$/.test(p))return ['off','待命中：先說「Jarvis」'];
+ return ['',''];
+}
 function paint(){
+ const [talkCls,talkText]=S?talkSign(S.voice):['',''],talk=$('talkBar');
+ if(talk.className!==talkCls)talk.className=talkCls;
+ if(talk.textContent!==talkText)talk.textContent=talkText;
  const m=$('mode');
  if(!S){m.className='badge mode-unknown';m.textContent=sid?'連線中…':'按鍵模式（尚未開始對話）'}
  else if(voiceActive&&!voiceMuted){m.className='badge mode-voice';m.textContent='🎤 語音模式'}
@@ -462,14 +499,56 @@ async function resetBench(){
  banner('重設超過 4 分鐘沒有回報，請看終端機','bad',0);
 }
 
+/* ---------- typed prompt (any sentence, not only the script) ---------- */
+// Server rule: typed text is refused while the microphone listens. So: mute, send, unmute at once, which keeps
+// the spoken 「停」 working while the arm moves.
+const URGENT=/^(?:jarvis[，,、\s]*)?(?:停|暫停|等一下|stop|繼續|放棄)/i;
+const HEARING=new Set(['awakened','listening','recording','recognizing','transcript']);
+async function postTyped(text,speaker,speak){
+ const v=(S&&S.voice)||{},live=!!v.active&&!v.muted,urgent=URGENT.test(text);
+ if(!urgent&&S&&S.busy)throw new Error('Jarvis 還在處理上一句：等它說完再送');
+ if(!urgent&&live&&HEARING.has(v.phase))throw new Error('Jarvis 正在聽人說話：等它回答完再送');
+ await ensureSession();
+ const vs=(S&&S.voice_session_id)||sid;let muted=false;
+ try{
+  if(live){await api('/api/voice',{session_id:vs,action:'mute'});muted=true}
+  await api('/api/chat',{session_id:sid,text,think:false,speaker,location:'',speak});
+ }catch(e){throw /上一輪/.test(e.message)?new Error('Jarvis 還在處理上一句：等它說完再送'):e}
+ finally{if(muted)try{await api('/api/voice',{session_id:vs,action:'unmute'})}catch(_){typedNote('⚠ 麥克風沒有自動打開：在 /cue 按 V','bad')}}
+}
+function typedNote(text,kind){banner(text,kind||'info',6000)}
+function paintWho(){for(const b of document.querySelectorAll('#typed .who button'))b.setAttribute('aria-pressed',String(b.dataset.u===ui.typedAs))}
+if(!NAMES[ui.typedAs])ui.typedAs='U_A';
+paintWho();
+for(const b of document.querySelectorAll('#typed .who button'))b.onclick=()=>{ui.typedAs=b.dataset.u;save();paintWho();$('typedText').focus()};
+let typedBusy=false;
+async function sendTyped(){
+ const box=$('typedText'),text=box.value.trim(),speaker=ui.typedAs;
+ if(typedBusy)return;
+ if(!text){box.blur();return banner('回到台詞鍵（要打字按 /）','info',2500)}
+ typedBusy=true;$('typedSend').disabled=true;
+ try{
+  await postTyped(text,speaker,!!(ui.speak&&serverSpeech));
+  if(ui.speak&&serverSpeech)speechArmedFor=sid;
+  if(box.value.trim()===text)box.value='';
+  lastCue={type:'say',say:text,speaker,key:'L'};
+  banner(`已送出：${uname(speaker)}「${text}」`,'ok',2500);
+ }catch(e){banner(e.message+'（沒有送出，字還在）','warn',6000)}
+ typedBusy=false;$('typedSend').disabled=false;box.focus();poll();
+}
+$('typed').addEventListener('submit',e=>{e.preventDefault();sendTyped()});
+// Enter that only picks a word in the Chinese input method must not send the sentence.
+$('typedText').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.isComposing||e.keyCode===229||e.repeat))e.preventDefault()});
+
 /* ---------- keyboard focus ---------- */
 // One laptop + projector: the deck and /stage live in another browser window. A key typed while that window
 // has focus would advance slides instead of sending a line (and the other way round), so say loudly where
 // the keyboard is. The page cannot take focus back by itself; a click on this page (header) does.
 function paintFocus(){
  const on=document.hasFocus(),b=$('focusBar');
- b.className=on?'':'off';
- b.textContent=on?'⌨ 鍵盤在這頁（/cue）':'⚠ 鍵盤不在 /cue：按台詞鍵前，先用滑鼠點一下這一條';
+ const writing=on&&document.activeElement===$('typedText');
+ b.className=writing?'typing':on?'':'off';
+ b.textContent=writing?'✏ 正在打字：台詞鍵暫停。Enter 送出；空白時按 Enter 回到台詞鍵；Esc 暫停手臂':on?'⌨ 鍵盤在這頁（/cue）':'⚠ 鍵盤不在 /cue：按台詞鍵前，先用滑鼠點一下這一條';
 }
 addEventListener('focus',paintFocus);addEventListener('blur',paintFocus);setInterval(paintFocus,400);
 $('focusBar').onclick=()=>{window.focus();paintFocus()};
@@ -495,6 +574,7 @@ document.addEventListener('keydown',async e=>{
  if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.repeat)return;
  if(e.key==='Escape'){e.preventDefault();return armControl('stop')}       // works everywhere, like /demo
  if(typing(e.target))return;
+ if(typing(document.activeElement)||e.target.closest&&e.target.closest('#typed'))return;   // buttons of the typing row
  const key=e.key.length===1?e.key.toUpperCase():e.key;
  const handled=()=>e.preventDefault();
  if(key===' '){handled();   // like /demo's 🎤 直接說: start listening now, no wake word
@@ -510,6 +590,7 @@ document.addEventListener('keydown',async e=>{
   return lineKey(c,key==='Enter'?'Enter':'→')}
  if(key==='ArrowDown'){handled();ui.cur=Math.min(ui.cur+1,FLAT.length-1);save();render();return}
  if(key==='ArrowUp'){handled();ui.cur=Math.max(ui.cur-1,0);save();render();return}
+ if(key==='/'){handled();$('typedText').focus();return paintFocus()}
  if(key==='C'){handled();return armControl('resume')}
  if(key==='X'){handled();if(twice('X','放棄並把東西放回去'))armControl('abort');return}
  if(key==='Z'){handled();if(twice('Z','工作台重設成初始擺放（會清空對話）'))resetBench();return}

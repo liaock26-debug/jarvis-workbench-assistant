@@ -303,9 +303,9 @@ def test_noisy_room_turns_off_follow_up_listening(monkeypatch):
     voice = VoiceLoop.__new__(VoiceLoop)
     voice.lock, voice.status = threading.RLock(), {}
     assert not voice.room_is_noisy()                       # no measurement yet
-    voice.status["diagnostics"] = {"ambient_dbfs": -68.0}  # quiet classroom
+    voice.status["diagnostics"] = {"ambient_dbfs": -40.0}  # quiet lab, two USB microphones at +18 dB
     assert not voice.room_is_noisy()
-    voice.status["diagnostics"] = {"ambient_dbfs": -30.0}  # crowd talking nearby
+    voice.status["diagnostics"] = {"ambient_dbfs": -20.0}  # crowd talking nearby
     assert voice.room_is_noisy()
-    monkeypatch.setenv("PROJECT_A_FOLLOWUP_NOISE_DBFS", "-20")
+    monkeypatch.setenv("PROJECT_A_FOLLOWUP_NOISE_DBFS", "-10")
     assert not voice.room_is_noisy()

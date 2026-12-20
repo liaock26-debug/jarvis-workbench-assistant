@@ -185,6 +185,64 @@ def test_first_motion_requires_home_pose():
         r.close()
 
 
+def _restart_rig(tmp_path, pose, joints=None, closed=False):
+    """A new driver on the saved state file, with the arm standing at `pose`."""
+    raw = raw_config()
+    raw["state_file"] = str(tmp_path / "state.json")
+    r = Rig(raw=raw, start=pose)
+    real = r.core.feedback
+    def feedback():
+        stamp, msg = real()
+        msg.joint_pos = list(joints or [0.0] * 6)
+        return stamp, msg
+    r.core.feedback = feedback
+    if closed:
+        r.core.ee_do[0] = 1
+    return r
+
+
+def test_restart_continues_from_where_the_arm_stopped_itself(tmp_path):
+    r = _restart_rig(tmp_path, None)
+    try:
+        assert r.run(handover("P01", "A1", "Workbrench"))["outcome"] == "SUCCEEDED"
+        left = list(r.core.pose_mmdeg())
+        assert math.dist(left[:3], r.cfg["home"][:3]) > 20                  # a handover does not end at home
+        assert json.load(open(tmp_path / "state.json"))["rest"]["pose"][2] >= r.cfg["transit_z_mm"] - 5
+    finally:
+        r.close()
+    saved = (tmp_path / "state.json").read_text()
+    r = _restart_rig(tmp_path, left)                                        # same place, new node: just go on
+    try:
+        assert r.run(handover("E01", "A4", "Workbrench"))["outcome"] == "SUCCEEDED"
+    finally:
+        r.close()
+    moved = [left[0] + 20, *left[1:]]
+    for pose, joints, closed in ((moved, None, False),                      # pushed or jogged meanwhile
+                                 (left, [0.0, 0.0, 0.02, 0.0, 0.0, 0.0], False),   # same tool pose, other joints
+                                 (left, None, True)):                       # something may be in the fingers
+        (tmp_path / "state.json").write_text(saved)
+        r = _restart_rig(tmp_path, pose, joints, closed)
+        try:
+            ev = r.run(handover("E01", "A4", "Workbrench"))
+            assert ev["error"]["code"] == "NOT_AT_HOME"
+            assert [e for e in r.core.log if e[0] == "move"] == []
+        finally:
+            r.close()
+
+
+def test_a_low_stop_is_not_a_place_to_continue_from(tmp_path):
+    r = _restart_rig(tmp_path, None)
+    try:
+        low = [*r.cfg["home"][:2], r.cfg["transit_z_mm"] - 60, *r.cfg["home"][3:]]
+        stamp, msg = r.core.feedback()
+        msg.tool_pose = msg.tool0_pose = [low[0] / 1000, low[1] / 1000, low[2] / 1000, math.pi, 0.0, 0.0]
+        r.driver._rest = None
+        r.driver._note_rest(msg)
+        assert r.driver._rest is None
+    finally:
+        r.close()
+
+
 def test_unknown_location_rejected_by_contract(rig):
     ev = rig.ex.submit({"schema_version": "1.0", "request_id": "bad-loc", "command": "pick",
                         "sent_at": time.time(), "object_id": "P01", "source_location": "C9"})

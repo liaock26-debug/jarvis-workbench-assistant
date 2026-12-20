@@ -28,7 +28,8 @@ def test_item1_spoken_directions_and_cross_turn_delivery_followup():
             cmd = storage_command(phrase)
             assert cmd and cmd["action"] == "place"
             plan = execute(db, cmd, phrase, "U_A")
-            assert plan["tasks"] == [{"object_id": "P01", "source_location": "A1", "target_location": expected}]
+            assert plan["tasks"] == [{"object_id": "P01", "source_location": "A1", "target_location": expected,
+                                      "sources": ["A1", "Workbrench"], "recorded_location": "A1"}]
             db.rollback()
 
     # Cross-turn follow-up: Turn 1 asks direction, Turn 2 answers "左邊。"

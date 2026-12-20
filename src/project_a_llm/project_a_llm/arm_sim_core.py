@@ -422,15 +422,16 @@ class ArmSimulator:
         if cmd in ("place", "handover"):
             self._append_place_steps(obj, data["target_location"], v, m, g)
         if cmd == "store":
+            area = data.get("source_location") or WORKTOP
             self.store_state = {
-                "location": WORKTOP,
+                "location": area,
                 "is_empty": True,
                 "recognized_objects": [],
                 "stored_objects": [],
                 "skipped_objects": [],
                 "unknown_objects": [],
             }
-            self.plan.append(("SCANNING_WORKTOP", v + m * 0.4, self._above(WORKTOP), {}))
+            self.plan.append(("SCANNING_WORKTOP", v + m * 0.4, self._above(area), {}))
         if cmd == "home":
             self.plan.append(("HOMING", m * 1.5, HOME, {}))
         if cmd == "look":
@@ -472,6 +473,15 @@ class ArmSimulator:
         self.tcp = HOME.copy()
         self.fail(code, message, reason=reason, arm_safe=True, object_id=obj, perception=copy.deepcopy(self.report),
                   **details)
+
+    def _slot_blocked(self, obj, dst, held=False):
+        """Never two items in one slot: the twin sees who lies there and reports the target as full."""
+        occupant = self._slot_occupant(dst, exclude_obj=obj)
+        if occupant is None:
+            return False
+        self._vfail("WORKTOP_FULL", f"{dst}裡已經有 {occupant}，放不下 {obj}（模擬）", "AREA_FULL", obj, area=dst,
+                    occupied_by=occupant, **({"holding": obj} if held else {}))
+        return True
 
     def _look_areas(self, data):
         hints = data.get("hints") if isinstance(data.get("hints"), dict) else {}
@@ -592,21 +602,22 @@ class ArmSimulator:
             )
 
         if phase == "SCANNING_WORKTOP":
+            area = data.get("source_location") or WORKTOP
             if fault == "camera_timeout":
-                self.fail("CAMERA_TIMEOUT", "Simulated camera timed out scanning Workbrench")
+                self.fail("CAMERA_TIMEOUT", "Simulated camera timed out scanning " + area)
                 return
             known_set = set(self.catalog.keys())
             recognized = []
-            unknowns = [dict(x) for x in self.unknown_worktop_objects]
+            unknowns = [dict(x) for x in self.unknown_worktop_objects] if area == WORKTOP else []
             for oid, loc in sorted(self.objects.items()):
-                if loc != WORKTOP:
+                if loc != area:
                     continue
                 if oid in known_set and not oid.startswith("UNKNOWN"):
                     recognized.append(oid)
                 else:
-                    unknowns.append({"label": oid, "location": WORKTOP, "reason": "UNREGISTERED_OBJECT"})
+                    unknowns.append({"label": oid, "location": area, "reason": "UNREGISTERED_OBJECT"})
             if fault == "unknown_worktop_object":
-                unknowns.append({"label": "UNKNOWN_OBJECT_1", "location": WORKTOP, "reason": "UNREGISTERED_OBJECT"})
+                unknowns.append({"label": "UNKNOWN_OBJECT_1", "location": area, "reason": "UNREGISTERED_OBJECT"})
             is_empty = not recognized and not unknowns
             self.store_state["is_empty"] = is_empty
             self.store_state["recognized_objects"] = list(recognized)
@@ -614,11 +625,11 @@ class ArmSimulator:
             self.event(
                 "workspace_scanned",
                 rid,
-                location=WORKTOP,
+                location=area,
                 is_empty=is_empty,
                 recognized_objects=list(recognized),
                 unknown_objects=copy.deepcopy(unknowns),
-                evidence=dict(method="simulated_camera", confidence=1.0, frame_id="workbench", location=WORKTOP),
+                evidence=dict(method="simulated_camera", confidence=1.0, frame_id="workbench", location=area),
                 terminal=False,
             )
             requested_ids = data.get("object_ids")
@@ -629,7 +640,7 @@ class ArmSimulator:
                         candidates.append(req_oid)
                     else:
                         self.store_state["skipped_objects"].append(
-                            {"object_id": req_oid, "reason": "NOT_ON_WORKTOP"}
+                            {"object_id": req_oid, "reason": "NOT_ON_WORKTOP", "area": area}
                         )
             else:
                 candidates = list(recognized)
@@ -651,7 +662,7 @@ class ArmSimulator:
                     )
                     continue
                 planned_targets.add(home_loc)
-                self._append_pick_steps(cand, WORKTOP, v, m, g)
+                self._append_pick_steps(cand, area, v, m, g)
                 self._append_place_steps(cand, home_loc, v, m, g)
                 any_planned = True
             if any_planned:
@@ -681,7 +692,8 @@ class ArmSimulator:
                 self.fail("CAMERA_TIMEOUT", "Simulated camera timed out")
                 return
             if fault == "wrong_object_in_slot":
-                self.fail("WRONG_OBJECT_IN_SLOT", f"Unexpected item in {source}", observed_object_id="UNKNOWN_ITEM")
+                self.fail("WRONG_OBJECT_IN_SLOT", f"Unexpected item in {source}", observed_object_id="UNKNOWN_ITEM",
+                          arm_safe=True)
                 return
             if fault == "object_not_found" or self.objects.get(obj) != source:
                 occupants = [o for o, loc in self.objects.items() if loc == source and o != obj]
@@ -690,9 +702,12 @@ class ArmSimulator:
                         "WRONG_OBJECT_IN_SLOT",
                         f"Expected {obj} at {source}, observed {occupants[0]}",
                         observed_object_id=occupants[0],
+                        arm_safe=True,
                     )
                 else:
-                    self.fail("OBJECT_NOT_FOUND", "Object not observed at requested source")
+                    self.fail("OBJECT_NOT_FOUND", "Object not observed at requested source", arm_safe=True)
+                return
+            if data["command"] == "handover" and self._slot_blocked(obj, data["target_location"]):
                 return
             if level != "off":
                 self._seen("source_present")
@@ -743,6 +758,8 @@ class ArmSimulator:
                 held_object=obj,
                 terminal=False,
             )
+        elif phase == "MOVING_TO_TARGET" and data["command"] == "place" and self._slot_blocked(obj, dst, held=True):
+            return
         elif phase == "RELEASING":
             self.objects[obj] = dst
             self.held_object = None
@@ -769,7 +786,7 @@ class ArmSimulator:
             )
             if self.store_state is not None and not self.aborting:
                 self.store_state["stored_objects"].append(
-                    {"object_id": obj, "source_location": WORKTOP, "target_location": dst}
+                    {"object_id": obj, "source_location": self.store_state["location"], "target_location": dst}
                 )
 
         self.step_index += 1

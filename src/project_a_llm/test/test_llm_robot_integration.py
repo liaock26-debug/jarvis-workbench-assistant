@@ -62,6 +62,8 @@ def test_standalone_grab_pick_and_place_from_gripper():
             "object_id": "P01",
             "source_location": "A1",
             "target_location": "GRIPPER",
+            "sources": ["A1", "Workbrench"],
+            "recorded_location": "A1",
         }]
 
         # Simulate pick_completed updating SQLite to GRIPPER

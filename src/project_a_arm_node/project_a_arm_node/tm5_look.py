@@ -158,6 +158,19 @@ class Perception:
             dets = [d for d in dets if not any(tp.in_polygon(d["center_px"], poly) for poly in ignore)]
         return dets, matrix
 
+    @staticmethod
+    def without_held(detections, matrix, image_shape):
+        """Drop what hangs in the closed fingers: it comes into the picture across the bottom edge."""
+        inv, out = tp.np.linalg.inv(matrix), []
+        for d in detections:
+            low = 0.0
+            for x, y in d.get("polygon_mm") or []:
+                q = inv @ tp.np.array([x, y, 1.0])
+                low = max(low, float(q[1] / q[2]))
+            if low < 0.97 * image_shape[0]:
+                out.append(d)
+        return out
+
     def area_dets(self, detections, loc):
         return tp.occupancy(detections, self.cfg["areas"][loc]["polygon"])
 
@@ -218,7 +231,7 @@ class Perception:
         rz = self.tool_rz(closing, ref_pose[5])
         span = g["max_width_mm"] + 2 * FINGER_THICKNESS_MM
         fingers = tp._rect(cx, cy, closing, span, FINGER_DEPTH_MM)  # long side along the closing direction
-        for other in others:
+        for other in (others if g["neighbour_clearance_mm"] > 0 else ()):  # 0 = operator switched this check off
             outline = other.get("polygon_mm")
             if not outline:
                 continue
@@ -230,6 +243,37 @@ class Perception:
         if not lo <= pose[2] - ref_pose[2] <= hi:  # pragma: no cover - z always comes from the taught pose today
             raise GraspRefused("夾取高度超出教點允許的範圍")
         return pose
+
+    def place_pose_unseen(self, loc, remembered, size_mm, ref_pose):
+        """Like place_pose() without a picture: the taught spot, or beside the items this arm put there itself.
+        Closer together than place_pose() when needed; the item and the opening fingers still clear every neighbour."""
+        pose = self.place_pose(loc, remembered, size_mm, ref_pose, prefer_xy=ref_pose[:2])
+        if pose is not None:
+            return pose
+        g, lim = self.per["grasp"], self.cfg["workspace_limits_mm"]
+        poly, others = self.cfg["areas"][loc]["polygon"], [p["polygon_mm"] for p in remembered]
+        span, gap = g["max_width_mm"] + 2 * FINGER_THICKNESS_MM, 3.0
+        length, width = max(size_mm), min(size_mm)
+        closing, best = self.closing_from_rz(ref_pose[5]), None
+        for turn in (0.0, 90.0, 45.0, -45.0):
+            for x in tp.np.arange(min(p[0] for p in poly), max(p[0] for p in poly), 5.0):
+                for y in tp.np.arange(min(p[1] for p in poly), max(p[1] for p in poly), 5.0):
+                    cost = math.dist((x, y), ref_pose[:2]) + abs(turn) / 10.0
+                    if (best and cost >= best[0]) or not tp.in_polygon((x, y), poly) \
+                            or tp.distance_to_edges((x, y), poly) < g["border_keepout_mm"]:
+                        continue
+                    yaw = closing + turn
+                    item = tp._rect(x, y, yaw, width + 2 * gap, length + 2 * gap)
+                    fingers = tp._rect(x, y, yaw, span + 2 * gap, FINGER_DEPTH_MM + 2 * gap)
+                    if any(tp.polygons_overlap(shape, o) for shape in (item, fingers) for o in others):
+                        continue
+                    if all(lim["x"][0] <= c[0] <= lim["x"][1] and lim["y"][0] <= c[1] <= lim["y"][1]
+                           for c in fingers):  # the tool stays inside the box; an item's end may hang over
+                        best = (cost, float(x), float(y), yaw)
+        if best is None:
+            return None
+        rz = self.tool_rz(tp.norm_yaw(best[3]), ref_pose[5])
+        return [round(best[1], 1), round(best[2], 1), ref_pose[2], ref_pose[3], ref_pose[4], round(rz, 2)]
 
     def place_pose(self, loc, detections, size_mm, ref_pose, prefer_xy=None):
         """Free spot inside the area as [x, y, z, rx, ry, rz] (z etc. from ref_pose), or None if full."""

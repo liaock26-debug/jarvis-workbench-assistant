@@ -65,16 +65,16 @@ def test_command_without_timeout_expires_after_120_seconds(sim):
 
 def test_pick_then_place_and_home_with_zone_guards(sim):
     engine, clock = sim
-    # Zone guard: pick cannot target Workbrench/Place_L, place cannot target A1-B4
-    assert engine.submit(request(clock, "pick", "bad-pick", source_location="Workbrench"))["error"]["code"] == "INVALID_ZONE"
-    assert engine.submit(request(clock, "handover", "bad-ho", target_location="B4"))["error"]["code"] == "INVALID_ZONE"
+    # Every known place may be the source or the target; only places that do not exist are refused.
+    assert engine.submit(request(clock, "pick", "bad-pick", source_location="C1"))["error"]["code"] == "UNKNOWN_LOCATION"
+    assert engine.submit(request(clock, "handover", "bad-ho", target_location="C1"))["error"]["code"] == "UNKNOWN_LOCATION"
 
     engine.submit(request(clock, "pick"))
     advance(engine, clock)
     assert engine.held_object == "P01"
     assert engine.objects["P01"] == "GRIPPER"
     assert engine.submit(request(clock, "home", "blocked"))["error"]["code"] == "GRIPPER_OCCUPIED"
-    assert engine.submit(request(clock, "place", "bad-place-zone", target_location="A1"))["error"]["code"] == "INVALID_ZONE"
+    assert engine.submit(request(clock, "place", "bad-place-zone", target_location="C1"))["error"]["code"] == "UNKNOWN_LOCATION"
 
     engine.submit(request(clock, "place", "place-1", target_location="Place_L"))
     advance(engine, clock)
@@ -82,6 +82,31 @@ def test_pick_then_place_and_home_with_zone_guards(sim):
     advance(engine, clock)
     assert engine.phase == "IDLE"
     assert engine.tcp == [0.0, .28, .42]
+
+
+@pytest.mark.parametrize("area", ["Place_L", "Place_R"])
+def test_desk_item_is_handed_over_directly(sim, area):
+    engine, clock = sim
+    engine.submit(request(clock, rid="to-desk"))
+    advance(engine, clock)
+    assert engine.objects["P01"] == "Workbrench"
+    engine.submit(request(clock, rid="to-person", source_location="Workbrench", target_location=area))
+    advance(engine, clock)
+    assert engine.events[-1]["outcome"] == "SUCCEEDED" and engine.objects["P01"] == area
+    # and back again: what lies in a hand-over area can be collected by command
+    engine.submit(request(clock, rid="back", source_location=area, target_location="A3"))
+    advance(engine, clock)
+    assert engine.events[-1]["outcome"] == "SUCCEEDED" and engine.objects["P01"] == "A3"
+
+
+def test_a_taken_slot_is_found_by_looking_and_the_item_stays_where_it_was(sim):
+    engine, clock = sim
+    engine.submit(request(clock, rid="into-taken", target_location="A4"))  # the eraser lies there
+    advance(engine, clock)
+    done = engine.events[-1]
+    assert done["outcome"] == "FAILED" and done["error"]["code"] == "WORKTOP_FULL" and done["error"]["arm_safe"]
+    assert engine.mode == "IDLE" and engine.held_object is None
+    assert (engine.objects["P01"], engine.objects["E01"]) == ("A1", "A4")
 
 
 def test_object_not_found_returns_idle_while_hardware_faults_latch(sim):

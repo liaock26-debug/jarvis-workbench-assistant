@@ -11,9 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from project_a_arm_node.protocol import (
-    PICK_ALLOWED_LOCATIONS, PLACE_ALLOWED_LOCATIONS, STORAGE_SLOTS, VALID_LOCATIONS, migrate_inventory_positions,
-)
+from project_a_arm_node.protocol import STORAGE_SLOTS, VALID_LOCATIONS, migrate_inventory_positions
 from project_a_arm_node.workbench_db import (
     STORAGE_ZONE_COLUMN, create_tables, create_vision_table, ensure_locations, seed_objects, seed_workbench,
 )
@@ -78,6 +76,10 @@ LEADING_FILLER = (r"(?:(?:那(?:麼|就)?(?![個些邊裡支枝盒瓶條塊捲�
                   r"[，,]?)*")
 
 
+_SAID_FROM = rf"(?:從(?i:{LOCATION_PATTERN})(?:那邊|那裡|裡面|裡|上面|上)?)?"
+_SAID_AT = re.compile(rf"^(?:我的)?(?:(?:從|在)?(?:{LOCATION_PATTERN})(?:那邊|那裡|裡面|裡|上面|上)?(?:的|把|將|(?<=[1-4])(?=[^的])))", re.I)
+
+
 def storage_command(text):
     """Recognize explicit home rules before model interpretation."""
     phrase = re.sub(r"\s+", "", text).rstrip("。！")
@@ -120,14 +122,32 @@ def storage_command(text):
                 location="",
                 person="@me" if "我的" in phrase else "",
             )
-        match = re.fullmatch(item + r"(?:拿去|拿到|放到|放在|放回|放進|放|搬到|移到|送到|送去|擺在|擺到|交到)" + location, phrase)
+        # 「把筆從 A3 拿到桌面」「把 A3 的筆拿到桌面」: where it lies is said too (spoken_source reads it).
+        match = re.fullmatch(item + _SAID_FROM + r"(?:拿去|拿到|放到|放在|放回|放進|放|搬到|移到|送到|送去|擺在|擺到|交到)" + location, phrase)
         if match:
-            return dict(action="place", item=_clean_item_phrase(match["item"]),
+            return dict(action="place", item=_clean_item_phrase(_SAID_AT.sub("", match["item"])),
                         location=lookup_scope(match[2]), person="@me" if "我的" in phrase else "")
-        match = re.fullmatch(item + r"(?:歸位|放回原位|放回原處|收回去|收起來|收好|收進去|放回收納格)", phrase)
+        match = re.fullmatch(item + _SAID_FROM + r"(?:歸位|放回原位|放回原處|收回去|收起來|收好|收進去|放回收納格)", phrase)
         if match:
-            return dict(action="restore", item=_clean_item_phrase(match["item"]),
+            return dict(action="restore", item=_clean_item_phrase(_SAID_AT.sub("", match["item"])),
                         location="", person="@me" if "我的" in phrase else "")
+    return None
+
+
+def remove_command(text):
+    """「把麥克筆的紀錄刪掉」「麥克筆我拿走了」: a clear wish about one item's record."""
+    phrase = re.sub(r"\s+", "", traditional(text)).rstrip("。！!")
+    if re.search(r"不要|不准|禁止|取消|如果|假設|是否|為什麼|怎麼|[？?嗎]", phrase):
+        return None
+    item, record = r"(?P<item>[^，,。！？!?]{1,16}?)", r"(?:的)?(?:紀錄|記錄|登記|資料)"
+    lead = LEADING_FILLER + r"(?:算了[，,]?)?(?:請)?(?:你)?(?:幫我)?(?:直接)?"
+    for form in (lead + rf"(?:把|將){item}(?:{record})?(?:從(?:資料庫|紀錄)(?:裡)?)?(?:直接)?(?:移除|刪除|刪掉|刪了)(?:掉|吧)?",
+                 lead + rf"(?:移除|刪除|刪掉){item}(?:{record})?",
+                 rf"{item}(?:我)?(?:已經)?(?:拿走|帶走)了"):
+        match = re.fullmatch(form, phrase)
+        if match:
+            name = _clean_item_phrase(match["item"]).removesuffix("我")
+            return dict(action="remove", item=name, location="", person="") if name else None
     return None
 
 
@@ -170,7 +190,8 @@ def robot_control_command(text):
 
 def pickup_command(text):
     phrase = re.sub(r"\s+", "", text).rstrip("。！")
-    prefix = LEADING_FILLER + r"(?:我想要|我想|我要)?(?:請)?(?:幫我)?(?:從" + STORAGE_PATTERN + r")?(?:拿取|拿一下|拿)"
+    prefix = (LEADING_FILLER + r"(?:我想要|我想|我要)?(?:請)?(?:幫我)?(?:從(?:" + LOCATION_PATTERN
+              + r")(?:裡面|裡|上面|上)?(?:把|將)?)?(?:拿取|拿一下|拿)")
     target = rf"(?:送|放|拿|移)?(?:去|到|至)((?i:{LOCATION_PATTERN}))(?:交付)?"
     match = re.fullmatch(prefix + r"(我的)?([^，。？！?]+?)(?:[，,]?" + target + r")?", phrase)
     if not match:
@@ -284,24 +305,118 @@ def initialize(db):
         db.execute(f"DELETE FROM locations WHERE location NOT IN ({markers})", VALID_LOCATIONS)
 
 
-def destination(db, requested, obj):
+def destination(requested):
+    """The exact place that was asked for. What the records say about it is no reason to refuse."""
     name = lookup_scope(requested)
     if name in (DELIVERY_GROUP, "前交付區"):
         raise ValueError("請明確指定左交付區或右交付區。")
     if name not in VALID_LOCATIONS:
         raise ValueError("請指定確切位置，例如 A1、B4、Workbrench、Place_L 或 Place_R。")
-    slots = db.execute("""SELECT l.location FROM locations l
-        WHERE l.location=? AND (l.capacity IS NULL OR
-        (SELECT count(*) FROM objects o WHERE o.location=l.location
-         AND o.object_id<>?) < l.capacity)
-        """, (name, obj["object_id"])).fetchall()
-    if not slots:
-        raise ValueError("位置不存在或儲位已滿，請選擇其他位置。")
-    return slots[0][0]
+    return name
 
 
 def rows(cursor):
     return [dict(row) for row in cursor]
+
+
+# ---- the records follow the command and the camera, never the other way round (2026-12-20) ------------------
+# A record is a hint where to look first. It never refuses, cancels or silently skips a command; whatever the arm
+# saw or did, and whatever a person states, replaces it. What still decides "no": whose item it is (consent),
+# and what the arm's camera sees.
+def settle(db, object_id, location):
+    """Record where an item is. Another item recorded in that slot cannot be there too: its place is unknown now.
+
+    Returns the items that lost their place, [{object_id, name, owner, from_location}].
+    """
+    gone = []
+    if location in STORAGE_SLOTS:
+        gone = [dict(object_id=r["object_id"], name=r.get("name"), owner=r.get("owner"), from_location=location)
+                for r in rows(db.execute("SELECT * FROM objects WHERE location=? AND object_id<>?",
+                                         (location, object_id)))]
+        db.execute("UPDATE objects SET location='UNKNOWN' WHERE location=? AND object_id<>?", (location, object_id))
+    db.execute("UPDATE objects SET location=? WHERE object_id=?", (location, object_id))
+    return gone
+
+
+def rehome(db, object_id, slot):
+    """Make ``slot`` the item's own slot; an item that called it home gets this item's old slot instead.
+
+    Returns {object_id, name, previous_home, home_location[, swapped]} or None when nothing changed.
+    """
+    row = next(iter(rows(db.execute("SELECT * FROM objects WHERE object_id=?", (object_id,)))), None)
+    if row is None or row["home_location"] == slot or slot not in STORAGE_SLOTS:
+        return None
+    old = row["home_location"]
+    out = dict(object_id=object_id, name=row.get("name"), previous_home=old, home_location=slot)
+    for other in rows(db.execute("SELECT * FROM objects WHERE home_location=? AND object_id<>?", (slot, object_id))):
+        db.execute("UPDATE objects SET home_location=? WHERE object_id=?", (old, other["object_id"]))
+        out["swapped"] = dict(object_id=other["object_id"], name=other.get("name"), owner=other.get("owner"),
+                              home_location=old)
+    db.execute("UPDATE objects SET home_location=? WHERE object_id=?", (slot, object_id))
+    return out
+
+
+def slot_owner_refusal(db, obj, slot):
+    """Why this slot may not become the item's own one, or "": only another person's slot needs their word."""
+    other = db.execute("""SELECT o.name, u.name FROM objects o JOIN users u ON u.user_id=o.owner
+        WHERE o.home_location=? AND o.owner<>?""", (slot, obj["owner"])).fetchone()
+    return f"{slot} 是{other[1]}的{other[0]}的收納格，要先請{other[1]}換地方，或換一格給你的{obj['name']}。" if other else ""
+
+
+def own_slot(db, obj):
+    """The item's home slot; one without a slot gets the first free one of its owner's zone right now."""
+    if obj["home_location"]:
+        return obj["home_location"]
+    zone = db.execute("SELECT storage_zone FROM users WHERE user_id=?", (obj["owner"],)).fetchone()
+    slot = free_slot(db, zone[0] if zone else None)
+    if slot:
+        db.execute("UPDATE objects SET home_location=? WHERE object_id=?", (slot, obj["object_id"]))
+    return slot
+
+
+_STATES_A_PLACE = re.compile(r"登記|記錄|紀錄|更正|更新|其實|明明|剛剛|剛才|已經|不在|(?:我|有人)(?:把|將)"
+                             r"|(?:現在|是|放|擺|就|還)在|了[。！!]*$")
+_ASKS_TO_CARRY = re.compile(r"(?:幫|請|麻煩)(?:我|你)|可以(?:幫|把)|給我|^(?:那|好|請|再|先|然後)*(?:把|將|拿|放|搬|移|送|收)")
+
+
+def states_a_place(text):
+    """「筆其實在桌面」「我把筆放到 A3 了」「把筆登記在桌面」: the speaker says where it is, nothing is to be moved."""
+    said = re.sub(r"\s+", "", text or "")
+    return bool(re.search(r"登記|記錄|紀錄|更正", said)
+                or _STATES_A_PLACE.search(said) and not _ASKS_TO_CARRY.search(said))
+
+
+_FROM = re.compile(rf"從(?P<place>{LOCATION_PATTERN})", re.I)
+
+
+def spoken_source(text, name, target):
+    """The place the speaker says the item is taken from or lies at (「從 A3 拿筆」「A3 的筆」「筆在 A3」), or ""."""
+    phrase = re.sub(r"\s+", "", text or "")
+    thing = re.escape(re.sub(r"\s+", "", name or ""))
+    forms = [_FROM] + ([re.compile(rf"(?P<place>{LOCATION_PATTERN})(?:裡面|裡|上面|上)?的{thing}", re.I),
+                        re.compile(rf"{thing}(?:現在|其實|明明|已經|就|是)*(?:放)?在(?P<place>{LOCATION_PATTERN})", re.I)]
+                       if thing else [])
+    for form in forms:
+        for match in form.finditer(phrase):
+            place = lookup_scope(match["place"])
+            if place in VALID_LOCATIONS and place != target:
+                return place
+    return ""
+
+
+def places_to_look(db, obj, target, spoken=""):
+    """Where the arm should look for an item, best guess first: what was said, the record, its slot, the desk.
+
+    A slot recorded for another person's item is left out unless the speaker named it: in a slot the camera
+    cannot always tell two items apart.
+    """
+    taken = {r[0] for r in db.execute("SELECT location FROM objects WHERE object_id<>? AND owner<>?",
+                                      (obj["object_id"], obj["owner"]))}
+    found = [spoken] if spoken else []
+    for place in (obj["location"], obj["home_location"], WORKTOP):
+        if place in VALID_LOCATIONS and not (place in STORAGE_SLOTS and place in taken):
+            found.append(place)
+    return [place for place in dict.fromkeys(found) if place != target]
 
 
 # ---- objects registered from a desk photo ---------------------------------------------------
@@ -357,12 +472,105 @@ def _pair(value, low=-1e5, high=1e5):
     return None if None in pair else pair
 
 
+def learned_ids():
+    """Object IDs the arm already knows by their looks: a new item must not inherit an old look."""
+    path = os.path.expanduser(os.getenv("PROJECT_A_ITEM_LOOKS", "~/project_a_arm/vision/item_looks.json"))
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return list(json.load(handle)["items"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def free_slot(db, zone):
+    """The first slot of a storage zone that no item lies in or calls home (None when the zone is full)."""
+    busy = {r[0] for r in db.execute(
+        "SELECT location FROM objects UNION SELECT home_location FROM objects WHERE home_location IS NOT NULL")}
+    return next((slot for slot in STORAGE_SLOTS if zone and slot.startswith(zone) and slot not in busy), None)
+
+
+def own_name(db, owner, base):
+    """``base``, or 「base2」…: item names are unique per owner."""
+    taken, name, number = {r[0] for r in db.execute("SELECT name FROM objects WHERE owner=?", (owner,))}, base, 1
+    while name in taken:
+        number += 1
+        name = f"{base}{number}"
+    return name
+
+
+BUILT_IN_ITEMS = tuple(row[0] for row in DEMO_OBJECTS)
+
+
+def own_item(db, item, actor):
+    """The one item of ``actor`` that an edit of its record names."""
+    if not actor or actor in ("UNKNOWN", RETIRED_USER_ID):
+        raise ValueError("請先確認使用者身分，再修改物品的紀錄。")
+    name = re.sub(r"\s+", "", traditional(str(item or ""))).removeprefix("我的")
+    found = rows(db.execute("SELECT * FROM objects WHERE object_id=? OR name=? ORDER BY object_id",
+                            (name.upper(), name)))
+    mine = [row for row in found if row["owner"] == actor]
+    if len(mine) == 1:
+        return mine[0]
+    if found and not mine:
+        raise ValueError("這是別人的東西，只有物主能改它的紀錄。")
+    raise ValueError("請說明唯一的物品名稱或編號。")
+
+
+def remove(db, command, text, actor):
+    """The owner took an item away (its place becomes UNKNOWN) or wants its record deleted.
+
+    ``text`` is JSON {"delete": bool, "taken": bool, "explicit": bool}. A wish to delete is carried out wherever the
+    item is recorded; only an item in the gripper has to be put down first. The items the demo starts with are deleted
+    only when the record itself was named (explicit); else they just lose their place. A deleted item leaves an empty object_vision row, so its number is never used again.
+    """
+    try:
+        wish = json.loads(text or "{}")
+    except ValueError as error:
+        raise ValueError("移除資料格式錯誤。") from error
+    db.execute("BEGIN IMMEDIATE")
+    create_vision_table(db)
+    row = own_item(db, command.get("item"), actor)
+    oid, where = row["object_id"], row["location"]
+    if where == "GRIPPER":
+        raise ValueError("它還在夾爪上，請先放下來。")
+    delete = bool(wish.get("delete")) and (oid not in BUILT_IN_ITEMS or bool(wish.get("explicit")))
+    if delete:
+        db.execute("DELETE FROM objects WHERE object_id=?", (oid,))
+        db.execute("DELETE FROM object_vision WHERE object_id=?", (oid,))
+        db.execute("INSERT INTO object_vision(object_id, registered_by) VALUES (?, ?)", (oid, actor))
+    else:
+        db.execute("UPDATE objects SET location='UNKNOWN' WHERE object_id=?", (oid,))
+    return dict(removed=delete, object_id=oid, name=row["name"], previous_location=where,
+                home_location=row["home_location"], built_in=oid in BUILT_IN_ITEMS)
+
+
+def set_owner(db, command, actor):
+    """Give an item to the person it really belongs to, with a slot in their zone."""
+    db.execute("BEGIN IMMEDIATE")
+    row = own_item(db, command.get("item"), actor)
+    key = re.sub(r"\s+", "", traditional(str(command.get("person") or ""))).upper()
+    people = [p for p in rows(db.execute("SELECT * FROM users")) if key and key in (
+        p["user_id"].upper(), p["name"].upper(), p["user_id"].upper().removeprefix("U_"))]
+    if len(people) != 1 or people[0]["user_id"] == RETIRED_USER_ID:
+        raise ValueError("請說明是哪一位已登記的使用者的。")
+    new = people[0]
+    if new["user_id"] == actor:
+        raise ValueError(f"{row['name']}本來就登記成你的。")
+    home = free_slot(db, new["storage_zone"])
+    name = own_name(db, new["user_id"], re.sub(r"\d+$", "", row["name"]) or row["name"])
+    db.execute("UPDATE objects SET owner=?, name=?, home_location=? WHERE object_id=?",
+               (new["user_id"], name, home, row["object_id"]))
+    return dict(object_id=row["object_id"], name=name, owner=new["user_id"], owner_name=new["name"],
+                location=row["location"], home_location=home)
+
+
 def register(db, command, text, actor):
     """Insert an object seen on the desk as belonging to the identified speaker.
 
     ``text`` carries the vision hints as a JSON object (the Inventory service has no other field
     for them). The new item starts on the desk; its home is the first free slot of the owner's own
-    zone, or none when the zone is full or the item cannot be grasped.
+    zone, also when nobody measured whether it can be grasped (a Gemini-only registration). It gets
+    none when the zone is full or the item is known to be ungraspable.
     """
     if not actor or actor in ("UNKNOWN", RETIRED_USER_ID):
         raise ValueError("只有已確認身分的使用者才能登記新物品。")
@@ -378,24 +586,16 @@ def register(db, command, text, actor):
     if owner is None:
         raise ValueError("只有已確認身分的使用者才能登記新物品。")
     base = registered_name(command.get("item") or hints.get("name"))
-    taken_names = {r[0] for r in db.execute("SELECT name FROM objects WHERE owner=?", (actor,))}
-    name, number = base, 1
-    while name in taken_names:
-        number += 1
-        name = f"{base}{number}"
+    name = own_name(db, actor, base)
     ids = [r[0] for r in db.execute("SELECT object_id FROM objects UNION SELECT object_id FROM object_vision")]
+    ids += learned_ids()
     used = [int(m[1]) for m in (re.fullmatch(REGISTER_PREFIX + r"(\d+)", i or "") for i in ids) if m]
     serial = max(used, default=0) + 1
     while f"{REGISTER_PREFIX}{serial:02d}" in ids:
         serial += 1
     object_id = f"{REGISTER_PREFIX}{serial:02d}"
     graspable = hints.get("graspable") if isinstance(hints.get("graspable"), bool) else None
-    home = None
-    if graspable and owner[1]:
-        busy = {r[0] for r in db.execute(
-            "SELECT location FROM objects UNION SELECT home_location FROM objects WHERE home_location IS NOT NULL")}
-        home = next((slot for slot in STORAGE_SLOTS
-                     if slot.startswith(owner[1]) and slot not in busy), None)
+    home = free_slot(db, owner[1]) if graspable is not False else None
     db.execute("INSERT INTO objects(object_id, name, owner, location, home_location) VALUES (?, ?, ?, ?, ?)",
                (object_id, name, actor, WORKTOP, home))
     xy, center, size = _pair(hints.get("xy_mm")), _pair(hints.get("center_px")), _pair(hints.get("size_px"))
@@ -410,7 +610,7 @@ def register(db, command, text, actor):
         _signature(hints.get("signature")), _number(hints.get("length_mm"), 0, 2000)))
     return dict(registered=True, object_id=object_id, name=name, requested_name=base, owner=actor,
                 location=WORKTOP, home_location=home, graspable=graspable,
-                zone_full=bool(graspable and owner[1] and home is None))
+                zone_full=bool(graspable is not False and owner[1] and home is None))
 
 
 def vision_hints(db):
@@ -496,9 +696,10 @@ def observe(db, text, actor):
             continue
         seen_ids.add(oid)
         if where in VALID_LOCATIONS and row["location"] not in (where, "GRIPPER"):
-            db.execute("UPDATE objects SET location=? WHERE object_id=?", (where, oid))
+            gone = settle(db, oid, where)
             corrections.append(dict(object_id=oid, name=row["name"], owner=row["owner"],
                                     from_location=row["location"], to_location=where))
+            corrections += [dict(other, to_location="UNKNOWN") for other in gone]
         xy, signature = _pair(entry.get("xy_mm")), _signature(entry.get("signature"))
         db.execute("INSERT OR IGNORE INTO object_vision(object_id, registered_by) VALUES (?, ?)", (oid, actor))
         db.execute("""UPDATE object_vision SET xy_mm=COALESCE(?, xy_mm), yaw_deg=COALESCE(?, yaw_deg),
@@ -526,6 +727,10 @@ def execute(db, command, text, actor):
         return observe(db, text, actor)
     if command.get("action") == "vision_hints":
         return {"objects": vision_hints(db)}
+    if command.get("action") == "remove":
+        return remove(db, command, text, actor)
+    if command.get("action") == "set_owner":
+        return set_owner(db, command, actor)
     text = traditional(text)
     command = {**command, **{key: traditional(command[key]) for key in ("item", "location", "person")}}
     action = command["action"]
@@ -601,21 +806,15 @@ def execute(db, command, text, actor):
             raise ValueError("請指定唯一物品。")
         if objects[0]["owner"] != actor:
             raise ValueError("只有物品擁有者能修改預設位置。")
-        target = destination(db, location, objects[0])
+        target = destination(location)
         if target in TEMPORARY_LOCATIONS:
             raise ValueError("桌面與交付區只供暫放，請指定收納儲位。")
-        owner_zone = db.execute("SELECT storage_zone FROM users WHERE user_id=?",
-                                (objects[0]["owner"],)).fetchone()[0]
-        target_zone = db.execute("SELECT zone FROM locations WHERE location=?", (target,)).fetchone()[0]
-        if owner_zone and target_zone != owner_zone:
-            raise ValueError(f"請選擇物主的 {owner_zone} 區儲位。")
-        reserved = db.execute("""SELECT 1 FROM objects JOIN locations AS l ON l.location=home_location
-            WHERE home_location=? AND object_id<>? AND capacity=1""",
-            (target, objects[0]["object_id"])).fetchone()
-        if reserved:
-            raise ValueError("此儲位已指定給其他物品。")
-        db.execute("UPDATE objects SET home_location=? WHERE object_id=?", (target, objects[0]["object_id"]))
-        return dict(object_id=objects[0]["object_id"], home_location=target, location=objects[0]["location"])
+        refusal = slot_owner_refusal(db, objects[0], target)
+        if refusal:
+            raise ValueError(refusal)
+        changed = rehome(db, objects[0]["object_id"], target) or {}
+        return dict(object_id=objects[0]["object_id"], home_location=target, location=objects[0]["location"],
+                    **{key: changed[key] for key in ("swapped",) if key in changed})
     if action in ("restore", "tidy", "place", "pick", "grab"):
         if location and action != "place":
             raise ValueError("歸位或夾取的目的地由系統決定。")
@@ -632,84 +831,53 @@ def execute(db, command, text, actor):
             return {"clarification": "單獨夾取（pick）一次僅能夾取一件物品。"}
         if action in ("place", "restore", "pick", "grab") and (not item_list or len(objects) != expected_count):
             raise ValueError("請說明唯一的物品名稱或編號。")
+        going = _FROM.sub("", text)  # 「從左邊…」 says where it is now, not where it goes
+        if action == "pick":
+            require_delivery_direction("", going)
+            if re.search(rf"(?:到|去|放在)\s*{STORAGE_PATTERN}|(?:送|放|移)(?:到|去)", going, re.I):
+                raise ValueError("請明確指定目的地。")
+        elif action == "place":
+            require_delivery_direction(scope, going)
         tasks = []
         store_ids = []
-        homeless = []  # desk items with no home slot (e.g. registered but not graspable): left on the desk
+        homeless = []  # desk items the arm is known not to be able to grasp, or with no free slot left
+        ungraspable = {v["object_id"] for v in vision_hints(db) if v["graspable"] is False} if action == "tidy" else ()
         for obj in objects:
-            if action == "tidy" and obj["location"] != WORKTOP:
-                continue
-            home = obj["home_location"]
-            if action == "tidy" and not home:
-                homeless.append(dict(object_id=obj["object_id"], name=obj["name"]))
-                continue
+            oid, held = obj["object_id"], obj["location"] == "GRIPPER"
+            if action == "tidy":
+                if obj["location"] != WORKTOP:
+                    continue
+                if not obj["home_location"] and oid in ungraspable or not own_slot(db, obj):
+                    homeless.append(dict(object_id=oid, name=obj["name"]))
+                    continue
             if action == "grab":
-                if obj["location"].strip().upper() in ("", "UNKNOWN", "未知"):
-                    return {"clarification": "物品位置未知，請先確認位置。"}
-                if obj["location"] == "GRIPPER":
+                if held:
                     continue
-                if obj["location"] not in PICK_ALLOWED_LOCATIONS:
-                    raise ValueError(f"{obj['name']} 目前在 {obj['location']}，單獨夾取（pick）僅限收納格 A1–A4、B1–B4。")
-                tasks.append(dict(command="pick", object_id=obj["object_id"],
-                                  source_location=obj["location"], target_location="GRIPPER"))
-                continue
-            if action == "pick":
-                if obj["location"].strip().upper() in ("", "UNKNOWN", "未知"):
-                    return {"clarification": "物品位置未知，請先確認位置。"}
-                require_delivery_direction("", text)
-                if re.search(rf"(?:到|去|放在)\s*{STORAGE_PATTERN}|(?:送|放|移)(?:到|去)", text, re.I):
-                    raise ValueError("請明確指定目的地。")
-                target = WORKTOP
-            elif action == "place":
-                require_delivery_direction(scope, text)
-                target = destination(db, location, obj)
-                if target in STORAGE_SLOTS:
-                    if obj["location"] == WORKTOP and target == home:
-                        tasks.append(dict(object_id=obj["object_id"], source_location=WORKTOP, target_location=target))
-                        store_ids.append(obj["object_id"])
-                        continue
-                    raise ValueError(
-                        f"禁止放置：place 僅限工作區（Workbrench）或左右交付區（Place_L、Place_R）；"
-                        f"{obj['name']} 的預設儲位是 {home}，如需轉交請放到左／右交付區，如需回收工作區物品請用歸位。"
-                    )
-                if target not in PLACE_ALLOWED_LOCATIONS:
-                    raise ValueError("放置目的地僅限工作區（Workbrench）、左交付區（Place_L）或右交付區（Place_R）。")
-                if obj["location"] == "GRIPPER":
-                    tasks.append(dict(command="place", object_id=obj["object_id"],
-                                      source_location="GRIPPER", target_location=target))
-                    continue
+                target = "GRIPPER"
+            elif action in ("pick", "place"):
+                target = WORKTOP if action == "pick" else destination(location)
+                if target in STORAGE_SLOTS and target != obj["home_location"]:
+                    # 「把筆放到 A3」: A3 becomes its slot once the arm has put it there (arm_tracking).
+                    if actor != obj["owner"]:
+                        raise ValueError(f"只有物主能決定{obj['name']}要收在哪一格。")
+                    refusal = slot_owner_refusal(db, obj, target)
+                    if refusal:
+                        raise ValueError(refusal)
             else:
-                if not home:
-                    raise ValueError("物品尚未設定預設位置。")
-                if action == "restore":
-                    if obj["location"] in DELIVERY_LOCATIONS:
-                        raise ValueError(f"{obj['name']} 目前在交付區（{obj['location']}），store 僅回收工作區上的物品。")
-                    if obj["location"] in STORAGE_SLOTS and obj["location"] != home:
-                        raise ValueError(f"{obj['name']} 目前在儲位 {obj['location']}，不在工作區。")
-                    if obj["location"] == "UNKNOWN":
-                        store_ids.append(obj["object_id"])
-                        continue
-                target = destination(db, home, obj)
-            if obj["location"] != target:
-                if action in ("pick", "place"):
-                    if obj["location"] == "GRIPPER":
-                        tasks.append(dict(command="place", object_id=obj["object_id"],
-                                          source_location="GRIPPER", target_location=target))
-                        continue
-                    if obj["location"] == WORKTOP:
-                        raise ValueError(
-                            f"{obj['name']} 目前已在工作區（回收區），不支援從工作區夾取至其他位置；"
-                            f"僅支援歸位放回預設儲位 {home}。"
-                        )
-                    if obj["location"] in DELIVERY_LOCATIONS:
-                        raise ValueError(f"{obj['name']} 目前在交付區（{obj['location']}），無法由手臂夾取。")
-                    if obj["location"] not in PICK_ALLOWED_LOCATIONS:
-                        raise ValueError(f"請先確認 {obj['name']} 的實際儲位。")
-                elif obj["location"] not in VALID_LOCATIONS:
-                    raise ValueError(f"請先確認 {obj['name']} 的實際位置。")
-                tasks.append(dict(object_id=obj["object_id"], source_location=obj["location"],
-                                  target_location=target))
-                if action == "restore":
-                    store_ids.append(obj["object_id"])
+                target = own_slot(db, obj)
+                if not target:
+                    raise ValueError(f"收納區的格子都有主人了，請告訴我{obj['name']}要收在哪一格。")
+            if held:
+                tasks.append(dict(command="place", object_id=oid, source_location="GRIPPER", target_location=target))
+                continue
+            looks = places_to_look(db, obj, target, spoken_source(text, obj["name"], target))
+            if not looks:
+                continue  # recorded at the target and nowhere else to look: nothing to do
+            task = dict(object_id=oid, source_location=looks[0], target_location=target, sources=looks,
+                        recorded_location=obj["location"])
+            tasks.append(dict(task, command="pick") if action == "grab" else task)
+            if action == "restore" or target == obj["home_location"]:
+                store_ids.append(oid)  # its own slot: the store command brings it home
         out = {"tasks": tasks}
         if action == "tidy":
             out["store_request"] = {
@@ -726,6 +894,10 @@ def execute(db, command, text, actor):
                     (WORKTOP, person, person)))
         elif store_ids:
             out["store_request"] = {"command": "store", "object_ids": store_ids}
+            sources = {t["object_id"]: t["source_location"] for t in tasks
+                       if t["object_id"] in store_ids and t["source_location"] != WORKTOP}
+            if sources:  # collected from a hand-over area or another slot: the arm must look there, not at the desk
+                out["store_request"]["source_locations"] = sources
         if homeless:
             out["left_without_home"] = homeless
         return attach_hints(db, out)
@@ -733,14 +905,10 @@ def execute(db, command, text, actor):
         if len(objects) != 1:
             raise ValueError("找不到唯一物品，請指定正確的物品 ID。")
         obj = objects[0]
-        home = obj["home_location"]
         require_delivery_direction(scope, text)
-        location = destination(db, location, obj)
-        if location not in (home, *TEMPORARY_LOCATIONS):
-            raise ValueError(f"禁止放置：{obj['name']} 的預設位置是 {home}，請先明確變更預設位置。")
-        db.execute("UPDATE objects SET location=? WHERE object_id=?", (location, obj["object_id"]))
-        return {"object_id": obj["object_id"], "previous_location": obj["location"],
-                "location": location}
+        location = destination(location)
+        return {"object_id": obj["object_id"], "previous_location": obj["location"], "location": location,
+                "displaced": settle(db, obj["object_id"], location)}
     result = {"objects": objects}
     if action == "status":
         result["users"] = users

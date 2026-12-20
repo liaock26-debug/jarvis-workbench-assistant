@@ -8,7 +8,9 @@ import pytest
 
 from project_a_arm_node.driver_base import ArmHardwareDriver, DryRunDriver
 from project_a_arm_node.lan_http import LanEventHub, create_lan_http_server, is_allowed_lan_ip
-from project_a_arm_node.protocol import ProtocolError, build_command, build_control, validate_message
+from project_a_arm_node.protocol import (
+    ProtocolError, VALID_LOCATIONS, build_command, build_control, validate_message,
+)
 from project_a_arm_node.remote_cli import RemoteArmClient, main as cli_main
 from project_a_arm_node.robot_executor import ArmExecutor
 
@@ -112,17 +114,19 @@ def test_protocol_validation_and_zone_restrictions():
     store_sub = build_command("store", object_ids=["P01", "CT01"])
     assert store_sub["object_ids"] == ["P01", "CT01"]
 
-    # pick / handover cannot pick from Workbrench or Place_L/Place_R
-    for bad_src in ("Workbrench", "Place_L", "Place_R"):
-        with pytest.raises(ProtocolError) as ez:
-            build_command("pick", object_id="P01", source_location=bad_src)
-        assert ez.value.code == "INVALID_ZONE"
-
-    # place / handover cannot place directly into storage slots A1-B4 (use `store` instead)
-    for bad_dst in ("A1", "A4", "B1", "B4"):
-        with pytest.raises(ProtocolError) as ez2:
-            build_command("place", object_id="P01", target_location=bad_dst)
-        assert ez2.value.code == "INVALID_ZONE"
+    # The command decides: any known place may be the source or the target, the camera checks the rest.
+    for place in VALID_LOCATIONS:
+        assert build_command("pick", object_id="P01", source_location=place)["source_location"] == place
+        assert build_command("place", object_id="P01", target_location=place)["target_location"] == place
+        for other in VALID_LOCATIONS:
+            carry = build_command("handover", object_id="P01", source_location=place, target_location=other)
+            assert (carry["source_location"], carry["target_location"]) == (place, other)
+    # Only a blind sweep of a hand-over area stays refused: people put their own things there.
+    with pytest.raises(ProtocolError):
+        build_command("store", source_location="Place_L")
+    with pytest.raises(ProtocolError) as ez:
+        build_command("store", source_location="A1", object_ids=["P01"])
+    assert ez.value.code == "INVALID_ZONE"
 
     with pytest.raises(ProtocolError) as e_unk:
         validate_message({**cmd, "target_location": "MARS"})
@@ -366,6 +370,82 @@ def test_workbench_link_store_and_legacy_retrieve():
         "terminal": True, "outcome": "SUCCEEDED", "physical_completion": True,
     })
     assert mirror.query("E01")[0]["location"] == "A4"
+
+
+def run(ex, events, command, rid, **fields):
+    ack = ex.submit(build_command(command, request_id=rid, **fields))
+    assert ack["event"] == "accepted", ack
+    wait_until(lambda: any(e.get("request_id") == rid and e["event"] == "task_completed" for e in events))
+    return next(e for e in events if e.get("request_id") == rid and e["event"] == "task_completed")
+
+
+def test_a_wrong_record_never_blocks_storing_when_the_slot_is_seen_empty():
+    ex, drv, events = make_fast_executor()
+    drv.reset_world({"P01": "Workbrench", "E01": "Place_L", "CT01": "B1", "LEAD01": "B2"})
+    # The inventory is wrong: it has the eraser in A1, the slot of the pen.
+    ex.update_inventory([
+        {"object_id": "P01", "name": "筆", "owner": "U_A", "location": "Workbrench", "home_location": "A1"},
+        {"object_id": "E01", "name": "橡皮擦", "owner": "U_A", "location": "A1", "home_location": "A4"},
+    ])
+    done = run(ex, events, "store", "st-wrong", object_ids=["P01"])
+    assert done["store_result"]["stored_objects"] == [
+        {"object_id": "P01", "source_location": "Workbrench", "target_location": "A1"}]
+    rows = {row["object_id"]: row["location"] for row in ex.get_inventory_rows()}
+    assert rows["P01"] == "A1" and rows["E01"] == "UNKNOWN"  # corrected, two items never share a slot
+
+
+def test_a_slot_that_is_really_taken_or_cannot_be_seen_is_left_alone():
+    ex, drv, events = make_fast_executor()
+    drv.reset_world({"P01": "Workbrench", "E01": "A1", "CT01": "B1", "LEAD01": "B2"})
+    rows = [
+        {"object_id": "P01", "name": "筆", "owner": "U_A", "location": "Workbrench", "home_location": "A1"},
+        {"object_id": "E01", "name": "橡皮擦", "owner": "U_A", "location": "A1", "home_location": "A4"},
+    ]
+    ex.update_inventory(rows)
+    assert run(ex, events, "store", "st-full")["store_result"]["skipped_objects"][0]["reason"] == "HOME_OCCUPIED"
+    blind = FastPhysicalMockDriver()  # no eyes: only then does the record decide
+    ex2 = ArmExecutor(driver=blind, publish_event=events.append)
+    ex2.update_inventory(rows)
+    full = run(ex2, events, "handover", "ho-blind", object_id="P01", source_location="Workbrench", target_location="A1")
+    assert full["error"]["code"] == "WORKTOP_FULL" and full["error"]["occupied_by"] == "E01"
+    assert blind.calls == [] and ex2.snapshot()["state"] == "IDLE"
+
+
+def test_handover_puts_an_item_into_the_slot_that_was_asked_for():
+    ex, drv, events = make_fast_executor()
+    for n, (source, target) in enumerate((("A1", "A3"), ("A3", "Workbrench"), ("Workbrench", "A2"), ("A2", "Place_L"),
+                                          ("Place_L", "Place_R"), ("Place_R", "Workbrench"))):
+        done = run(ex, events, "handover", f"any-{n}", object_id="P01", source_location=source, target_location=target)
+        assert done["outcome"] == "SUCCEEDED" and drv.objects["P01"] == target
+
+
+def test_workbench_link_follows_the_request_instead_of_refusing_it():
+    from project_a_arm_node.workbench_link import WorkbenchLink
+
+    state = {"state": "IDLE", "boot_id": "boot", "simulated": False}
+
+    def reserve(source, target):
+        mirror = WorkbenchLink(lambda _: None, allow_motion=True)
+        mirror.replace({"objects": [{"object_id": "E01", "name": "橡皮擦", "owner": "U_A",
+                                     "location": source, "home_location": "A4"}]}, None)
+        return mirror.reserve(dict(command="handover", request_id=f"{source}-{target}", object_id="E01",
+                                   source_location=source, target_location=target, timeout_sec=60), state)
+
+    for source, target in (("Workbrench", "Place_L"), ("Workbrench", "A1"), ("Place_L", "Place_R"),
+                           ("Place_R", "Workbrench"), ("A3", "A4")):
+        assert reserve(source, target)["target_location"] == target
+
+    published = []
+    mirror = WorkbenchLink(published.append, allow_motion=True)
+    mirror.replace({"objects": [
+        {"object_id": "E01", "name": "橡皮擦", "owner": "U_A", "location": "Place_L", "home_location": "A4"},
+        {"object_id": "P01", "name": "筆", "owner": "U_A", "location": "A4", "home_location": "A1"}]}, None)
+    plan = mirror.reserve(dict(command="handover", request_id="r", object_id="E01", source_location="Workbrench",
+                               target_location="A4", timeout_sec=60), state)
+    assert plan["source_location"] == "Workbrench"  # the record says Place_L: the arm goes and looks
+    mirror.observe_event({"event": "place_completed", "boot_id": "boot", "request_id": "r", "object_id": "E01",
+                          "target_location": "A4", "verified": True})
+    assert {row["object_id"]: row["location"] for row in mirror.query()} == {"E01": "A4", "P01": "UNKNOWN"}
 
 
 def test_lan_http_sse_inventory_and_remote_cli():

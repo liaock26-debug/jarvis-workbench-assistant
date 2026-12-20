@@ -307,9 +307,31 @@ def register_pending(actor, emit, *, name, pending, register, owner_names=None):
                 note=register_note(registered, actor, owner_names or {}))
 
 
+def use_given_name(result, known, given_name):
+    """「看一下桌上，那是鑰匙圈」: the speaker names the one object that is not already recorded on the desk.
+
+    Gemini may have taken it for a similar item that lies in its slot. With several candidates, or a name
+    that already belongs to a registered item, Gemini's answer stays.
+    """
+    found = result.get("objects") if isinstance(result, dict) else None
+    rows = {row.get("object_id"): row for row in known or []}
+    if not isinstance(found, list) or registered_name(given_name) in {row.get("name") for row in rows.values()}:
+        return result
+    open_ones = [i for i, obj in enumerate(found) if isinstance(obj, dict)
+                 and (rows.get(obj.get("match")) or {}).get("location") != DESK]
+    if len(open_ones) != 1:
+        return result
+    index = open_ones[0]
+    named = dict(found[index], name=given_name, match=None, confidence=1.0)
+    return dict(result, objects=[named if i == index else obj for i, obj in enumerate(found)])
+
+
 def desk_scan_turn(actor, emit, *, take_photo, lookup_known, lookup_signed, register, observe, vision,
-                   calibration, owner_names, given_name="", pending=None, run_scan=None):
-    """What the chat node calls for desk_scan. ``pending``: the actor's unanswered 「它叫什麼」, if any."""
+                   calibration, owner_names, given_name="", pending=None, run_scan=None, gemini_only=False):
+    """What the chat node calls for desk_scan. ``pending``: the actor's unanswered 「它叫什麼」, if any.
+
+    ``gemini_only``: skip the local detector and let Gemini read the whole picture (real arm).
+    """
     from project_a_llm import desk_scan as scan
     run_scan = run_scan or scan.run_scan
     if given_name and pending and time.time() - pending.get("asked_at", 0) <= PENDING_TTL_SEC:
@@ -328,14 +350,24 @@ def desk_scan_turn(actor, emit, *, take_photo, lookup_known, lookup_signed, regi
             if not attr.startswith("_"):
                 setattr(counted, attr, getattr(vision, attr))
         counted.detect = counter.wrap(vision.detect)
+        if gemini_only:
+            # Gemini's centre and direction are good to a few mm / about 15 degrees, its outline is not:
+            # the same box measured 8 to 60 mm wide. Never judge "too wide/too thin" from it.
+            def place_only(obj, calib):
+                return dict(vision.grasp_plan(obj, calib), width_mm=None, graspable=None)
+            counted.grasp_plan = place_only
+            if given_name:
+                counted.detect = counter.wrap(
+                    lambda *a, **k: use_given_name(vision.detect(*a, **k), k.get("known"), given_name))
         receipt = run_scan(actor, quiet_emit, take_photo=(lambda: photo) if photo else take_photo,
                            lookup_known=lookup_known, lookup_registered=lookup_registered, register=register,
-                           vision=counted, calibration=calibration, owner_names=owner_names)
+                           vision=counted, calibration=calibration, owner_names=owner_names,
+                           **(dict(observe=observe) if gemini_only else {}))
         receipt.setdefault("gemini_calls", counter.calls)
         receipt.setdefault("mode", "whole_frame")
         return receipt
 
-    if local_mode() == "off" or not desk_local.available():
+    if gemini_only or local_mode() == "off" or not desk_local.available():
         return whole_frame()
     holder = {}
 
@@ -502,8 +534,11 @@ _FIND = re.compile(r"^(?:jarvis[，,]?)?(?:好|好啊|好的|嗯|對|麻煩你|�
 _YES_ONLY = re.compile(r"^(?:jarvis[，,]?)?(?:好|好啊|好的|好喔|可以|要|要啊|對|嗯)(?:吧|喔|啊)?$")
 
 
-def follow_up_kind(text, offered_kind):
-    """'retry' / 'find' when the utterance accepts the offer just made (a plain 「好」 accepts either)."""
+def follow_up_kind(text, offered_kind, *, just_asked=True):
+    """'retry' / 'find' when the utterance accepts the offer just made (a plain 「好」 accepts either).
+
+    ``just_asked``: False once another reply came in between; a plain 「好」 then answers that one.
+    """
     phrase = re.sub(r"\s+", "", str(text or "")).rstrip("。！!？?").lower()
     if not phrase or len(phrase) > 14:
         return ""
@@ -511,7 +546,7 @@ def follow_up_kind(text, offered_kind):
         return "retry"
     if _FIND.fullmatch(phrase):
         return "find"
-    if _YES_ONLY.fullmatch(phrase):
+    if just_asked and _YES_ONLY.fullmatch(phrase):
         return offered_kind or ""
     return ""
 
@@ -533,8 +568,28 @@ def _spaced(location):
     return f" {word} " if re.fullmatch(r"[A-Z]\d", word or "") else word
 
 
-def failure_sentence(code, name, owner_word, source, target, held=False, error=None):
-    """(sentence, offer kind) for one arm outcome; (None, "") when the model should explain it."""
+def next_place_line(name, looked, next):
+    """Said while the arm goes on to the next place: 「我在 A1 沒有看到筆，再看看桌面。」"""
+    return f"我在{_spaced(looked)}沒有看到{name or '它'}，再看看{_spaced(next).rstrip()}。"
+
+
+def record_note(recorded, tried):
+    """What the database still says about an item the camera did not find; only a place not looked at counts."""
+    from project_a_llm.desk_scan import PLACE_WORDS
+    if not recorded or recorded in ("UNKNOWN", "GRIPPER") or recorded in (tried or ()):
+        return ""
+    return f"，紀錄上它在{PLACE_WORDS.get(recorded) or ' ' + recorded}"
+
+
+def failure_sentence(code, name, owner_word, source, target, held=False, error=None, can_find=True, tried=(),
+                     recorded=""):
+    """(sentence, offer kind) for one arm outcome; (None, "") when the model should explain it.
+
+    ``tried``: every place the arm looked at for it; ``recorded``: where the database has it now.
+
+    ``can_find``: False when Jarvis does not know what the item looks like, so it must not offer to
+    search. The arm only reports that it did not recognise the item: never call the slot empty.
+    """
     thing = f"{owner_word}{name}"
     error = error if isinstance(error, dict) else {}
     held = held or bool(error.get("holding"))
@@ -542,14 +597,26 @@ def failure_sentence(code, name, owner_word, source, target, held=False, error=N
         return f"{_place(error.get('area') or target)}已經放不下了，我把{name}放回{_spaced(error['returned_to']).rstrip()}了。", ""
     if code in RETRY_CODES:
         return f"我沒有夾到{name}，它還在{_spaced(source).rstrip()}，要我再試一次嗎？", "retry"
-    if code in ("OBJECT_NOT_FOUND", "ITEM_NOT_IN_AREA") and source == DESK:
-        return f"我在桌面上找不到{thing}，要我找找看嗎？", "find"
     if code in ("OBJECT_NOT_FOUND", "ITEM_NOT_IN_AREA"):
-        return f"{_spaced(source).lstrip()}是空的，我找不到{thing}，要我找找看嗎？", "find"
+        middle = "回收區" if source == DESK else "格子"
+        if error.get("reason") == "AREA_UNCLEAR":
+            return (f"{_spaced(source).lstrip()}那裡看得到東西，但是和旁邊連在一起分不清楚，我沒有去夾{name}。"
+                    f"請把它擺到{middle}中間，要我再試一次嗎？"), "retry"
+        note = record_note(recorded, tried or (source,))
+        if len(tried) > 1 or note:
+            places = "和".join(_spaced(place) for place in tried or (source,)).rstrip()
+            return (f"我看過{places}，{'都' if len(tried) > 1 else ''}沒有看到{thing}{note}。"
+                    + ("要我找找看嗎？" if can_find else "把它擺到桌上看得到的地方，再跟我說一次。"),
+                    "find" if can_find else "retry")
+        if can_find:
+            return f"我在{_spaced(source)}沒有看到{thing}，要我找找看嗎？", "find"
+        return f"我在{_spaced(source)}沒有認出{thing}。請把它擺到{middle}中間，要我再試一次嗎？", "retry"
     if code == "ITEM_LOST_IN_TRANSIT":
-        return f"{name}在搬運途中掉了，我不確定它現在在哪裡，要我找找看嗎？", "find"
+        return (f"{name}在搬運途中掉了，我不確定它現在在哪裡，" + ("要我找找看嗎？" if can_find else "請幫我看一下。"),
+                "find" if can_find else "")
     if code == "WRONG_OBJECT_IN_SLOT":
-        return f"{_spaced(source).lstrip()}裡放的不是{thing}，我沒有動它，要我找找看嗎？", "find"
+        return (f"{_spaced(source).lstrip()}裡放的不是{thing}，我沒有動它" + ("，要我找找看嗎？" if can_find else "。"),
+                "find" if can_find else "")
     if code in ("WORKTOP_FULL", "AREA_FULL"):
         if held:
             return f"{_place(target)}已經放不下了，{name}還在夾爪上，請先清出一點空間。", ""
@@ -565,10 +632,29 @@ def failure_sentence(code, name, owner_word, source, target, held=False, error=N
     return None, ""
 
 
-def failure_reply(action_args, receipt, labels, owners, actor, owner_names):
+def batch_note(receipt, labels, named):
+    """What became of the other items when one of several carries failed (``named`` has its own sentence)."""
+    tasks, reports = receipt.get("tasks") or [], receipt.get("receipts") or []
+    if receipt.get("store_request") or len(tasks) < 2:
+        return ""
+    label = lambda task: labels.get(task.get("object_id")) or "東西"  # noqa: E731
+    done, missed = {}, []
+    for task, report in zip(tasks, reports):
+        if report.get("execution") == "completed":
+            done.setdefault(_place(task.get("target_location")), []).append(label(task))
+        elif task.get("object_id") != named:
+            missed.append(label(task))
+    untouched = [label(task) for task in tasks[len(reports):]]
+    return "".join(f"{'和'.join(names)}已經拿到{place}了。" for place, names in done.items()) + (
+        f"{'和'.join(missed)}沒有搬成。" if missed else "") + (
+        f"{'和'.join(untouched)}我還沒有動。" if untouched else "")
+
+
+def failure_reply(action_args, receipt, labels, owners, actor, owner_names, can_find=lambda oid: True):
     """The one plain sentence for a failed arm task, and the follow-up it offers.
 
     Returns (sentence, offer) or (None, None). offer = {kind, object_id, args} for 「再試一次」/「找找看」.
+    ``can_find(object_id)``: does Jarvis know what the item looks like (else it never offers to search)?
     """
     done = ("completed", "simulated", "simulated_completed", "noop")
     if not isinstance(receipt, dict) or receipt.get("execution") in done:
@@ -589,8 +675,9 @@ def failure_reply(action_args, receipt, labels, owners, actor, owner_names):
             name = labels.get(named) or "東西"
             owner = owners.get(named)
             owner_word = "你的" if owner == actor else (f"{owner_names.get(owner, '別人')}的" if owner else "")
-            sentence, kind = failure_sentence(code, name, owner_word, task.get("source_location") or DESK,
-                                              task.get("target_location"), error=error)
+            sentence, kind = failure_sentence(code, name, owner_word,
+                                              item.get("source_location") or task.get("source_location") or DESK,
+                                              task.get("target_location"), error=error, can_find=can_find(named))
             if sentence:
                 offer = dict(kind=kind, object_id=named, name=name,
                              args=dict(action="restore", item=name, location="", person="")) if kind else None
@@ -603,21 +690,24 @@ def failure_reply(action_args, receipt, labels, owners, actor, owner_names):
         name = labels.get(oid) or "東西"
         owner = owners.get(oid)
         owner_word = "你的" if owner == actor else (f"{owner_names.get(owner, '別人')}的" if owner else "")
-        sentence, kind = failure_sentence(code, name, owner_word, task.get("source_location"),
-                                          task.get("target_location"),
+        sentence, kind = failure_sentence(code, name, owner_word,
+                                          item.get("source_location") or task.get("source_location"),
+                                          task.get("target_location"), tried=item.get("tried_sources") or (),
+                                          recorded=(receipt.get("recorded") or {}).get(oid),
                                           held=(bool(item.get("held_object"))
                                                 or item.get("database_location") == "GRIPPER"),
-                                          error=item.get("error"))
+                                          error=item.get("error"), can_find=can_find(oid))
         if sentence:
-            offer = dict(kind=kind, object_id=oid, name=name, args=dict(action_args)) if kind else None
-            return sentence, offer
+            again = dict(action_args, item=name) if len(tasks) > 1 else dict(action_args)
+            offer = dict(kind=kind, object_id=oid, name=name, args=again) if kind else None
+            return batch_note(receipt, labels, oid) + sentence, offer
     skipped = ((receipt.get("store_result") or {}).get("skipped_objects")) or []
     for entry in skipped:
         code = entry.get("reason") or entry.get("code") or ""
         oid = entry.get("object_id")
         name = labels.get(oid) or "東西"
         sentence, kind = failure_sentence(code, name, "你的", entry.get("source_location") or DESK,
-                                          entry.get("target_location"))
+                                          entry.get("target_location"), can_find=can_find(oid))
         if sentence and code not in ("NOT_ON_WORKTOP",):
             offer = dict(kind=kind, object_id=oid, name=name,
                          args=dict(action="restore", item=name, location="", person="")) if kind else None

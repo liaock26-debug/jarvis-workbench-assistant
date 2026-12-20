@@ -165,6 +165,14 @@ class ArmHardwareDriver:
         """
         raise NotImplementedError
 
+    def slot_occupied(self, location, ctx, object_id=None):
+        """Look whether a storage slot has no room for `object_id`: True / False, or None when that cannot be seen.
+
+        Optional. ArmExecutor asks only when the inventory says the slot is taken, so that a wrong record
+        cannot block a task; with None the record is believed.
+        """
+        return None
+
     def verify_source(self, object_id, source_location, ctx):
         """Use camera to confirm `object_id` exists at `source_location`.
 
@@ -329,6 +337,10 @@ class DryRunDriver(ArmHardwareDriver):
         pos = list(DEFAULT_LOCATION_COORDS_M[location])
         pos[2] = 0.30
         return pos
+
+    def slot_occupied(self, location, ctx, object_id=None):
+        with self._lock:
+            return any(loc == location for oid, loc in self.objects.items() if oid != object_id)
 
     def scan_workspace(self, location, known_object_ids, ctx):
         cfg = ctx.task_cfg

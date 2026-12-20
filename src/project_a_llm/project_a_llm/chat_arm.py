@@ -8,12 +8,88 @@ import uuid
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 
-from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC
+from project_a_arm_node.protocol import DEFAULT_ACTION_TIMEOUT_SEC, STORAGE_SLOTS, WORKTOP
+from project_a_llm.chat_actions import clean_miss
+
+NOT_THERE = ("OBJECT_NOT_FOUND", "ITEM_NOT_IN_AREA", "WRONG_OBJECT_IN_SLOT", "NOT_ON_WORKTOP")
 
 
 def send_hints():
     """Optional v1 ``hints`` for registered objects; PROJECT_A_ARM_HINTS=0 for an arm that rejects them."""
     return os.getenv("PROJECT_A_ARM_HINTS", "1") != "0"
+
+
+def split_store(request, homes=None):
+    """One command per place the items lie in: the desk first, then each hand-over area, then other slots.
+
+    ``homes``: object_id -> its own slot. An item that lies in another slot is carried there directly.
+    """
+    sources = request.get("source_locations") or {}
+    if not sources:
+        return [request]
+    rest = {key: value for key, value in request.items() if key not in ("source_locations", "object_ids", "hints")}
+    all_hints, areas = request.get("hints") or {}, {}
+    for oid in request.get("object_ids") or []:
+        areas.setdefault(sources.get(oid, ""), []).append(oid)
+    out = []
+    for area in sorted(areas, key=lambda place: (place in STORAGE_SLOTS, place)):
+        if area in STORAGE_SLOTS:
+            for oid in areas[area]:
+                spec = dict(command="handover", object_id=oid, source_location=area, put_away=True,
+                            target_location=(homes or {}).get(oid))
+                out.append(dict(spec, hints=all_hints[oid]) if oid in all_hints else spec)
+            continue
+        spec = dict(rest, object_ids=areas[area])
+        if area:
+            spec["source_location"] = area
+        hints = {oid: hint for oid, hint in all_hints.items() if oid in areas[area]}
+        if hints:
+            spec["hints"] = hints
+        out.append(spec)
+    return out
+
+
+def merge_store_results(results):
+    """The reports of several store commands as one (same shape as a single report).
+
+    An item looked for in several places is reported once: put away, or the last reason why not.
+    """
+    if len(results) < 2:
+        return results[0] if results else None
+    merged = dict(results[0], is_empty=all(r.get("is_empty") for r in results))
+    for key in ("recognized_objects", "stored_objects", "skipped_objects", "unknown_objects"):
+        merged[key] = [entry for r in results for entry in r.get(key) or []]
+    stored = {entry.get("object_id") for entry in merged["stored_objects"]}
+    merged["skipped_objects"] = list({entry.get("object_id"): entry for entry in merged["skipped_objects"]
+                                      if entry.get("object_id") not in stored}.values())
+    return merged
+
+
+def code_of(error):
+    return (error.get("code") or "") if isinstance(error, dict) else str(error or "")
+
+
+def not_there(receipt):
+    """The arm looked at one place, did not find the item there, touched nothing and is free again."""
+    error = receipt.get("error") if isinstance(receipt, dict) else None
+    return clean_miss(receipt) and code_of(error) in NOT_THERE and error.get("reason") != "AREA_UNCLEAR"
+
+
+class Looks:
+    """Where else to look for each item of one request: the record is only the first guess."""
+
+    def __init__(self, tasks):
+        self.rest, self.tried = {}, {}
+        for task in tasks or []:
+            if task.get("sources"):
+                self.rest[task["object_id"]] = list(task["sources"])
+
+    def missed(self, oid, place):
+        """Note a miss; returns the next place to look at, or None when there is none left."""
+        tried = self.tried.setdefault(oid, [])
+        if place not in tried:
+            tried.append(place)
+        return next((p for p in self.rest.get(oid, []) if p not in tried), None)
 
 
 class ChatArm:
@@ -197,44 +273,54 @@ class ChatArm:
         return receipt
 
     def execute(self, tasks, actor, turn_id, emit, *, store_request=None):
-        receipts = []
-        deadline = time.monotonic() + 300
+        """Run the planned tasks one after the other and report what the arm did.
 
+        A place where the arm does not find the item is not the end: it looks at the next one (task["sources"])
+        and emits ``arm_next_place``. Each task leaves one receipt, with the places in ``tried_sources``.
+        """
+        receipts, reports, last_rid, index = [], [], None, -1
+        deadline = time.monotonic() + 300
+        looks = Looks(tasks)
+
+        dispatch_items = []
         if store_request is not None:
-            dispatch_items = [store_request]
-        else:
-            dispatch_items = []
+            ids = store_request.get("object_ids") or []
+            tasks, stored = [t for t in tasks if ids and t.get("object_id") not in ids], tasks
+            dispatch_items = split_store(store_request, {t["object_id"]: t["target_location"] for t in stored})
+        if tasks:
+            planned = []
             for t in tasks:
                 cmd_type = t.get("command", "handover")
                 if cmd_type == "home":
-                    dispatch_items.append({"command": "home"})
+                    planned.append({"command": "home"})
                 elif cmd_type == "photo":
-                    dispatch_items.append({"command": "photo", "location": t.get("location") or "Workbrench"})
+                    planned.append({"command": "photo", "location": t.get("location") or "Workbrench"})
                 elif cmd_type == "look":
-                    dispatch_items.append({"command": "look", "location": t.get("location") or "ALL"})
+                    planned.append({"command": "look", "location": t.get("location") or "ALL"})
                     if t.get("hints"):
-                        dispatch_items[-1]["hints"] = t["hints"]
+                        planned[-1]["hints"] = t["hints"]
                 elif cmd_type == "pick":
-                    dispatch_items.append({
+                    planned.append({
                         "command": "pick",
                         "object_id": t["object_id"],
                         "source_location": t["source_location"],
                     })
                 elif cmd_type == "place":
-                    dispatch_items.append({
+                    planned.append({
                         "command": "place",
                         "object_id": t["object_id"],
                         "target_location": t["target_location"],
                     })
                 else:
-                    dispatch_items.append({
+                    planned.append({
                         "command": "handover",
                         "object_id": t["object_id"],
                         "source_location": t["source_location"],
                         "target_location": t["target_location"],
                     })
                 if t.get("hints") and cmd_type in ("pick", "place", "handover"):
-                    dispatch_items[-1]["hints"] = t["hints"]  # registered object: grasp hints for the arm
+                    planned[-1]["hints"] = t["hints"]  # registered object: grasp hints for the arm
+            dispatch_items = planned + dispatch_items  # what the gripper holds is put down first
 
         if not dispatch_items:
             return dict(
@@ -244,7 +330,8 @@ class ChatArm:
                 physical_completion=False,
             )
 
-        for index, spec in enumerate(dispatch_items):
+        while dispatch_items:
+            spec, index = dispatch_items.pop(0), index + 1
             rid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"arm-v1/{turn_id}/{index}/{spec}"))
             cmd_name = spec.get("command", "handover")
             request = dict(
@@ -259,6 +346,8 @@ class ChatArm:
             if cmd_name == "store":
                 if spec.get("object_ids"):
                     request["object_ids"] = list(spec["object_ids"])
+                if spec.get("source_location"):
+                    request["source_location"] = spec["source_location"]
             elif cmd_name == "pick":
                 request["object_id"] = spec["object_id"]
                 request["source_location"] = spec["source_location"]
@@ -277,11 +366,7 @@ class ChatArm:
 
             with self.condition:
                 settle = time.monotonic() + 2
-                while (
-                    index
-                    and self.state.get("active_request_id") == receipts[-1].get("request_id")
-                    and time.monotonic() < settle
-                ):
+                while last_rid and self.state.get("active_request_id") == last_rid and time.monotonic() < settle:
                     self.condition.wait(0.1)
                 # A previous task (e.g. a hand-over run for an approved borrow just before this one)
                 # may still be finishing: wait briefly for the arm to report IDLE instead of refusing.
@@ -316,7 +401,7 @@ class ChatArm:
                     result=None,
                     direct_event_completion=(cmd_name in ("home", "photo", "look")),
                 )
-                self.pending[rid] = item
+                self.pending[rid], last_rid = item, rid
 
             try:
                 emit("arm_dispatch", api="/project_a/arm/v1/command", command=request)
@@ -368,15 +453,34 @@ class ChatArm:
                             )
                         )
                         break
-                if receipts[-1]["execution"] != "completed":
-                    break
             finally:
                 with self.condition:
                     self.pending.pop(rid, None)
+            receipt = receipts[-1]
+            if cmd_name in ("pick", "handover"):
+                receipt["source_location"] = spec["source_location"]  # where it really looked or picked it up
+            if cmd_name == "store" or spec.get("put_away"):
+                if spec.get("put_away") and isinstance(receipt.get("error"), dict):
+                    receipt["error"].setdefault("object_id", spec["object_id"])
+                report = self._put_away_report(spec, receipt)
+                if report:
+                    reports.append(report)
+                    if spec.get("put_away") and not_there(receipt):
+                        receipts.pop()  # like a store that found nothing: reported, not a failed task
+                    dispatch_items[:0] = self._look_again(report, looks, stored, store_request, emit)
+            elif not_there(receipt):
+                place = spec["source_location"]
+                following = looks.missed(spec["object_id"], place)
+                receipt["tried_sources"] = list(looks.tried[spec["object_id"]])
+                if following:
+                    receipts.pop()
+                    emit("arm_next_place", object_id=spec["object_id"], looked=place, next=following)
+                    dispatch_items.insert(0, dict(spec, source_location=following))
+                    continue
+            if receipt["execution"] != "completed" and not clean_miss(receipt):
+                break  # a clean miss (item not seen, nothing held) does not stop the other items
 
-        all_ok = len(receipts) == len(dispatch_items) and all(
-            r["execution"] == "completed" for r in receipts
-        )
+        all_ok = not dispatch_items and all(r["execution"] == "completed" for r in receipts)
         any_aborted = any(r.get("execution") == "aborted" for r in receipts)
         all_physical = all_ok and all(
             bool(r.get("physical_completion")) and not bool(r.get("simulated", True))
@@ -392,9 +496,44 @@ class ChatArm:
         out = dict(
             execution=exec_summary,
             receipts=receipts,
-            remaining=len(dispatch_items) - len(receipts),
+            remaining=len(dispatch_items),
             physical_completion=all_physical,
         )
-        if store_request is not None and receipts and receipts[-1].get("store_result"):
-            out["store_result"] = receipts[-1]["store_result"]
+        if store_request is not None and reports:
+            out["store_result"] = merge_store_results(reports)
+        if looks.tried:
+            out["tried_sources"] = looks.tried  # object_id -> places where the arm did not find it
         return out
+
+    @staticmethod
+    def _put_away_report(spec, receipt):
+        """The arm's store report; a direct carry from another slot is put into the same words."""
+        if receipt.get("store_result") or not spec.get("put_away"):
+            return receipt.get("store_result")
+        entry = dict(object_id=spec["object_id"], source_location=spec["source_location"],
+                     target_location=spec["target_location"])
+        done = receipt["execution"] == "completed"
+        if not done and not not_there(receipt):
+            return None  # a real failure: the receipt tells it
+        miss = dict(object_id=spec["object_id"], area=spec["source_location"], reason="NOT_ON_WORKTOP")
+        return dict(location=spec["source_location"], is_empty=False, recognized_objects=[], unknown_objects=[],
+                    stored_objects=[entry] if done else [], skipped_objects=[] if done else [miss])
+
+    @staticmethod
+    def _look_again(report, looks, stored, store_request, emit):
+        """The next commands for named items that were not where this one looked."""
+        homes = {t["object_id"]: t["target_location"] for t in stored}
+        hints, areas = store_request.get("hints") or {}, {}
+        for entry in report.get("skipped_objects") or []:
+            oid = entry.get("object_id")
+            if entry.get("reason") not in NOT_THERE or oid not in homes:
+                continue
+            place = entry.get("area") or report.get("location") or WORKTOP
+            following = looks.missed(oid, place)
+            if following:
+                areas[oid] = following
+                emit("arm_next_place", object_id=oid, looked=place, next=following)
+        if not areas:
+            return []
+        return split_store(dict(command="store", object_ids=list(areas), source_locations=areas,
+                                hints={oid: hints[oid] for oid in areas if oid in hints}), homes)

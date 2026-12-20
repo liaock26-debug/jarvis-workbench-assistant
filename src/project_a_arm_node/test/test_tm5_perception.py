@@ -445,3 +445,330 @@ def test_hue_signature_from_desk_vision_matches_when_backend_offers_it(make):
     r.world.schedule("before", "+1", "shift", object_id="P01", dx=5, dy=-4, dyaw=20)
     ev = r.run(handover("P01", "A1", "Place_L", hints=hints))
     assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+
+
+# ---------------------------------------------------------------------------------- check_target_full = false
+def test_unseen_target_goes_there_when_the_camera_wrongly_sees_an_empty_desk_as_full(make):
+    # lab 2026-12-20: the paper had moved since the empty-bench photo, so one "item" covered the whole empty area
+    def phantom(rig):
+        vis, real = rig.driver.vision(), rig.driver.vision().detect
+
+        def detect(name, image, pose=None):
+            dets, matrix = real(name, image, pose)
+            x, y = rig.cfg["locations"]["Place_L"]["poses"][0][:2]
+            return dets + [{"center_mm": [x + 40, y + 40], "yaw_deg": 0.0, "length_mm": 258.0, "width_mm": 227.0,
+                            "area_mm2": 10507.0, "confidence": 0.4, "center_px": [0, 0], "signature": [250.0] * 8,
+                            "polygon_mm": tp._rect(x + 40, y + 40, 0.0, 227.0, 258.0)}], matrix
+        vis.detect = detect
+    for check in (True, False):
+        r = make(level="areas", objects={"P01": item(233, 240)}, check_target_full=check)
+        phantom(r)
+        ev = r.run(handover("P01", "A1", "Place_L"))
+        if check:
+            assert ev["error"]["code"] == "WORKTOP_FULL" and r.closes() == []
+            continue
+        assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+        assert "target_free" in ev["perception"]["skipped"] and "placed" in ev["perception"]["verified"]
+        taught = r.cfg["locations"]["Place_L"]["poses"][0]
+        assert max(abs(a - b) for a, b in zip(r.world.where("P01"), taught[:2])) < 6
+
+
+def test_unseen_place_after_pick_command_does_not_put_it_back(make):
+    blockers = {f"X{i}": item(332 + dx, -300 + dy, z=170, length=30, width=30, color=WHITE)
+                for i, (dx, dy) in enumerate([(-22, -22), (22, -22), (-22, 22), (22, 22), (0, 0)])}
+    r = make(level="areas", objects={"P01": item(233, 240), **blockers}, check_target_full=False)
+    assert r.run(build_command("pick", object_id="P01", source_location="A1"))["outcome"] == "SUCCEEDED"
+    ev = r.run(build_command("place", object_id="P01", target_location="Place_L"))
+    assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+
+
+@pytest.mark.parametrize("check, before_grasp", [(True, ["main", "desk"]), (False, ["main"])])
+def test_unseen_takes_no_picture_of_the_target_before_the_grasp(make, tmp_path, check, before_grasp):
+    view = {"pose": "photo", "calibration": str(tmp_path / "cal.json"), "reference_image": str(tmp_path / "ref.png")}
+    r = make(level="areas", objects={"P01": item(233, 240)}, check_target_full=check,
+             looks={"main": view, "desk": view}, areas={"Workbrench": {"look": "desk"}})
+    seen, real = [], r.driver._look
+
+    def spy(loc, ctx, label=None):
+        out = real(loc, ctx, label)
+        seen.append((out.name, len(r.closes())))
+        return out
+    r.driver._look = spy
+    assert r.run(handover("P01", "A1", "Workbrench"))["outcome"] == "SUCCEEDED"
+    assert [name for name, closed in seen if closed == 0] == before_grasp
+
+
+def test_unseen_second_item_goes_beside_the_first_and_both_can_be_stored(make):
+    r = make(level="areas", objects={"P01": item(233, 240), "CT01": item(133, 240, color=BLUE)},
+             check_target_full=False)
+    assert r.run(handover("P01", "A1", "Workbrench"))["outcome"] == "SUCCEEDED"
+    assert r.run(handover("CT01", "B1", "Workbrench"))["outcome"] == "SUCCEEDED"
+    (ax, ay), (bx, by) = r.world.where("P01"), r.world.where("CT01")
+    assert ((ax - bx) ** 2 + (ay - by) ** 2) ** 0.5 > 25
+    assert set(r.driver._placed) == {"P01", "CT01"}
+    cmd = build_command("store")
+    cmd["hints"] = {"P01": {"signature": [220, 50, 40, 0, 0, 0, 40, 16]},
+                    "CT01": {"signature": [40, 90, 230, 0, 0, 0, 40, 16]}}
+    assert r.run(cmd, timeout=120)["outcome"] == "SUCCEEDED"
+    assert r.driver._placed == {}  # picked up again: the spots are free
+
+
+def test_unseen_memory_survives_a_restart_and_is_cleared_by_the_home_reset(make, tmp_path):
+    r = make(level="areas", objects={"P01": item(233, 240)}, check_target_full=False)
+    r.cfg["state_file"] = str(tmp_path / "state.json")
+    assert r.run(handover("P01", "A1", "Place_L"))["outcome"] == "SUCCEEDED"
+    again = Tm5Driver(config=r.cfg, link=FakeLink(r.core), armed=True, allow_unverified=True)
+    assert again._placed["P01"]["loc"] == "Place_L"
+    again.sync_world_from_inventory([{"object_id": "P01", "location": "A1"}])
+    assert again._placed == {} and json.loads((tmp_path / "state.json").read_text())["placed"] == {}
+
+
+def test_unseen_storage_slots_are_still_checked(make):
+    r = make(level="areas", objects={"P01": item(452, 58, z=170), "X": item(233, 240, color=WHITE, width=30)},
+             check_target_full=False)
+    cmd = build_command("store")
+    cmd["hints"] = {"P01": {"signature": [220, 50, 40, 0, 0, 0, 40, 16]}}
+    r.run(cmd, timeout=90)
+    assert r.driver._placed == {} and "target_free" not in r.driver.task_report(cmd["request_id"])["skipped"]
+
+
+# ---------------------------------------------------------------- lab patch 2026-12-20: tidy without signatures
+LOOKS = {"P01": {"length_mm": [40, 40], "width_mm": [16, 16], "rgb": list(RED)},
+         "CT01": {"length_mm": [40, 40], "width_mm": [16, 16], "rgb": list(BLUE)}}
+
+
+def store_of(ev):
+    assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+    return {s["object_id"]: s["target_location"] for s in ev["store_result"]["stored_objects"]}
+
+
+def test_areas_store_uses_learned_looks_and_takes_only_what_was_asked(make):
+    r = make(level="areas", objects={"P01": item(452, 58, z=170, color=RED),
+                                     "CT01": item(512, 122, z=170, yaw=0, color=BLUE)})
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    ev = r.run(build_command("store", object_ids=["CT01"]), timeout=90)
+    assert store_of(ev) == {"CT01": "B1"}
+    assert tp.in_polygon(r.world.where("CT01"), r.cfg["areas"]["B1"]["polygon"])
+    assert r.world.where("P01") == pytest.approx((452, 58), abs=1)
+
+
+def test_areas_store_finds_an_item_registered_from_a_photo_by_its_position(make):
+    r = make(level="areas", objects={"N01": item(452, 58, z=170, color=GREEN),
+                                     "CT01": item(512, 122, z=170, yaw=0, color=BLUE)})
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    r.ex.inventory_catalog["N01"] = {"location": "Workbrench", "home_location": "A1"}
+    r.ex.known_locations.pop("P01", None)
+    r.ex.inventory_catalog.pop("P01", None)
+    cmd = build_command("store", object_ids=["N01", "CT01"])
+    cmd["hints"] = {"N01": {"name_en": "marker", "xy_mm": [466, 70], "yaw_deg": 80.0}}
+    ev = r.run(cmd, timeout=90)
+    assert store_of(ev) == {"N01": "A1", "CT01": "B1"}
+    assert tp.in_polygon(r.world.where("N01"), r.cfg["areas"]["A1"]["polygon"])
+
+
+def test_store_says_not_on_worktop_when_nothing_there_looks_like_it(make):
+    r = make(level="areas", objects={"FOREIGN": item(452, 58, z=170, color=GREEN)})
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    ev = r.run(build_command("store", object_ids=["P01"]), timeout=60)
+    assert store_of(ev) == {}
+    assert ev["store_result"]["skipped_objects"] == [
+        {"object_id": "P01", "reason": "NOT_ON_WORKTOP", "area": "Workbrench"}]
+    assert r.world.where("FOREIGN") == pytest.approx((452, 58), abs=1)
+
+
+def test_identify_rules(make):
+    r = make(level="areas")
+    d, det = r.driver, lambda x, y, rgb: {"center_mm": [x, y], "length_mm": 40, "width_mm": 16, "signature": list(rgb)}
+    d._looks = json.loads(json.dumps(LOOKS))
+    red, red2, green = det(450, 60, RED), det(510, 120, RED), det(470, 100, GREEN)
+    assert d._identify([green, red], "Workbrench")["P01"] is red
+    assert d._identify([red], "Workbrench", wanted=("CT01",)) == {}       # looks like P01: never taken for CT01
+    d._looks["N09"] = dict(LOOKS["P01"])                                  # twins: not guessed
+    assert d._identify([red], "Workbrench") == {}
+    d._placed["N09"] = {"loc": "Workbrench", "center_mm": [512, 121], "yaw_deg": 0, "length_mm": 40, "width_mm": 16}
+    assert d._identify([red2], "Workbrench")["N09"] is red2               # unless this arm put one of them there
+    two = {"N01": {"xy_mm": [470, 95]}, "N02": {"xy_mm": [472, 102]}}
+    assert d._by_hint_position([green], "Workbrench", two) == {}          # contested
+    assert d._by_hint_position([green], "Workbrench", {"N01": {"xy_mm": [470, 95]}})["N01"] is green
+    assert d._by_hint_position([green], "Workbrench", {"N01": {"xy_mm": [470, 145]}}) == {}
+
+
+def test_learned_look_is_kept_when_something_else_lies_in_the_slot(make, tmp_path):
+    r = make(level="areas")
+    r.driver.cfg["_path"] = str(tmp_path / "site.json")
+    det = {"center_mm": [0, 0], "length_mm": 40, "width_mm": 16, "signature": list(RED)}
+    r.driver._learn_look("P01", "Workbrench", det)
+    assert "P01" not in r.driver._looks                                   # only from a storage slot
+    r.driver._learn_look("P01", "A1", det)
+    r.driver._learn_look("P01", "A1", dict(det, signature=list(BLUE)))
+    assert r.driver._looks["P01"]["rgb"] == list(RED) and r.driver._load_looks() == r.driver._looks
+
+
+def test_reference_follows_a_sheet_that_moved_centimetres():
+    cv2 = pytest.importorskip("cv2")
+    ref = np.full((1944, 2592, 3), 5, np.uint8)
+    cv2.rectangle(ref, (700, 300), (1900, 1700), (190, 190, 190), -1)
+    cv2.rectangle(ref, (900, 500), (1700, 1500), (20, 20, 20), 8)
+    now = cv2.warpAffine(ref, np.float32([[1, 0, 260], [0, 1, -200]]), (2592, 1944), borderValue=(5, 5, 5))
+    moved = tp.align_reference(now, ref)
+    assert np.abs(moved.astype(int) - now).mean() < 2.0 < np.abs(ref.astype(int) - now).mean()
+
+
+def test_reference_follows_a_slightly_skewed_sheet_so_printed_lines_vanish():
+    cv2 = pytest.importorskip("cv2")
+    ref = np.full((1944, 2592, 3), 5, np.uint8)
+    cv2.rectangle(ref, (450, 250), (2300, 1800), (190, 190, 190), -1)
+    cv2.rectangle(ref, (500, 500), (2240, 1500), (20, 20, 20), 10)
+    skew = np.float32([[1.006, 0.012, -20], [-0.004, 0.994, 12]])
+    now = cv2.warpAffine(ref, skew, (2592, 1944), borderValue=(5, 5, 5))
+    cv2.rectangle(now, (1700, 1300), (1850, 1520), (30, 60, 160), -1)     # an item across the printed frame
+    moved = tp.align_reference(now, ref).astype(int)
+    frame = cv2.warpAffine((ref[..., 0] == 20).astype(np.uint8), skew, (2592, 1944)).astype(bool)
+    frame[1250:1570, 1650:1900] = False
+    assert (np.abs(moved - now)[frame].mean(axis=1) > 60).mean() < 0.05
+
+
+def test_areas_store_takes_back_an_item_this_arm_put_down_even_if_only_part_of_it_is_seen(make):
+    r = make(level="areas", objects={"P01": item(452, 58, z=170, length=20, width=8, color=GREEN)})
+    r.driver._looks = {"P01": dict(LOOKS["P01"], width_mm=[21, 21])}       # learned in its slot: bigger, other colour
+    assert store_of(r.run(build_command("store", object_ids=["P01"]), timeout=60)) == {}     # could be anything
+    r.driver._placed["P01"] = {"loc": "Workbrench", "center_mm": [456, 62], "yaw_deg": 90.0, "length_mm": 40.0,
+                               "width_mm": 21.0}
+    r.ex.known_locations["P01"] = "Workbrench"
+    assert store_of(r.run(build_command("store", object_ids=["P01"]), timeout=90)) == {"P01": "A1"}
+
+
+def test_something_that_cannot_be_separated_is_not_called_empty(make):
+    r = make(level="areas", objects={})
+    poly = r.cfg["areas"]["A1"]["polygon"]
+    cx, cy = (sum(p[i] for p in poly) / len(poly) for i in (0, 1))
+    look = r.cfg["areas"]["A1"]["look"]
+    def blob(x, y, length, width):
+        return {"center_mm": [x, y], "length_mm": length, "width_mm": width,
+                "polygon_mm": tp._rect(x, y, 0.0, length, width)}
+    inside = [a["polygon"] for a in r.cfg["areas"].values() if a["look"] == look]
+    far = next((cx + dx, cy + dy) for dx in range(0, 400, 5) for dy in (0, 60, -60)
+               if not any(tp.in_polygon((cx + dx, cy + dy), p) for p in inside))
+    reach = 2 * max(abs(far[0] - cx), abs(far[1] - cy)) + 40
+    assert r.driver._unclear([blob(*far, reach, reach)], "A1")
+    assert not r.driver._unclear([blob(*far, reach, 3.0)], "A1")      # a printed line is not an item
+    assert not r.driver._unclear([blob(cx, cy, 40, 16)], "A1")        # a normal item belongs to an area
+    ev = r.run(handover("P01", "A1", "Place_L"))
+    assert ev["error"]["reason"] == "ITEM_NOT_IN_AREA"                # really empty stays "empty"
+
+
+@pytest.mark.parametrize("area", ["Place_L", "Place_R"])
+def test_item_on_the_desk_is_handed_over_without_going_back_to_its_slot(make, area):
+    r = make(level="areas", objects={"P01": item(233, 240), "CT01": item(133, 240, color=BLUE)},
+             check_target_full=False)
+    assert r.run(handover("P01", "A1", "Workbrench"))["outcome"] == "SUCCEEDED"
+    assert r.run(handover("CT01", "B1", "Workbrench"))["outcome"] == "SUCCEEDED"
+    other = r.world.where("CT01")
+    ev = r.run(handover("P01", "Workbrench", area))
+    assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+    assert ev["object_location"] == area and r.driver._placed["P01"]["loc"] == area
+    assert tp.in_polygon(r.world.where("P01"), r.cfg["areas"][area]["polygon"])
+    assert r.world.where("CT01") == other and r.core.violations == [] and r.ex.mode == "IDLE"
+
+
+def test_desk_handover_takes_the_asked_item_by_look_or_by_position(make):
+    r = make(level="areas", objects={"N01": item(452, 58, z=170, color=GREEN),
+                                     "CT01": item(512, 122, z=170, yaw=0, color=BLUE)}, check_target_full=False)
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    for oid, home in (("N01", "A1"), ("CT01", "B1")):
+        r.ex.inventory_catalog[oid] = {"location": "Workbrench", "home_location": home}
+        r.ex.known_locations[oid] = "Workbrench"
+    r.ex.known_locations.pop("P01", None)
+    r.ex.inventory_catalog.pop("P01", None)
+    ev = r.run(handover("CT01", "Workbrench", "Place_R"))
+    assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+    assert r.world.where("N01") == pytest.approx((452, 58), abs=1)
+    ev = r.run(handover("N01", "Workbrench", "Place_L", hints={"xy_mm": [466, 70], "yaw_deg": 80.0}))
+    assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+    assert tp.in_polygon(r.world.where("N01"), r.cfg["areas"]["Place_L"]["polygon"])
+    assert tp.in_polygon(r.world.where("CT01"), r.cfg["areas"]["Place_R"]["polygon"])
+
+
+def test_desk_handover_of_a_missing_item_grasps_nothing(make):
+    r = make(level="areas", objects={"P01": item(233, 240)}, check_target_full=False)
+    r.ex.inventory_catalog["P01"] = {"location": "Workbrench", "home_location": "A1"}
+    r.ex.known_locations["P01"] = "Workbrench"
+    ev = r.run(handover("P01", "Workbrench", "Place_L"))
+    assert ev["error"]["code"] == "OBJECT_NOT_FOUND" and r.closes() == [] and r.ex.mode == "IDLE"
+
+
+def test_a_slot_pick_is_refused_only_when_the_item_there_is_clearly_another_one(make):
+    r = make(level="areas", objects={"CT01": item(233, 240, color=BLUE)})
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    ev = r.run(handover("P01", "A1", "Place_L"))
+    assert ev["error"]["code"] == "WRONG_OBJECT_IN_SLOT" and ev["error"]["reason"] == "APPEARANCE_MISMATCH"
+    assert r.ex.mode == "IDLE" and r.closes() == [] and r.world.where("CT01") == pytest.approx((233, 240), abs=1)
+    det = {"center_mm": [0, 0], "length_mm": 40, "width_mm": 16, "signature": list(GREEN)}
+    assert r.driver._looks_like_another("P01", det) is None                               # unlike anything: no claim
+    assert r.driver._looks_like_another("P01", dict(det, signature=list(RED))) is None
+    assert r.driver._looks_like_another("N01", dict(det, signature=list(RED))) is None    # look never learned
+    assert r.driver._looks_like_another("CT01", dict(det, signature=list(RED))) == "P01"
+
+
+def test_slot_occupied_looks_at_the_slot(make):
+    from project_a_arm_node.tm5_driver import _OperatorCtx
+    r = make(level="areas", objects={"P01": item(233, 240, color=RED)})
+    assert r.driver.slot_occupied("A1", _OperatorCtx()) is True
+    assert r.driver.slot_occupied("A2", _OperatorCtx()) is False
+    assert r.driver.slot_occupied("Workbrench", _OperatorCtx()) is None
+    r.driver._plevel = "verify"
+    assert r.driver.slot_occupied("A1", _OperatorCtx()) is None
+
+
+# ---------------------------------------------------------------- 2026-12-20: the camera and the command decide
+def record(r, oid, location, home):
+    r.ex.inventory_catalog[oid] = {"object_id": oid, "location": location, "home_location": home}
+    r.ex.known_locations[oid] = location
+
+
+def test_store_goes_ahead_when_the_records_are_wrong_about_the_slot(make):
+    r = make(level="areas", objects={"P01": item(452, 58, z=170, color=RED)})
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    record(r, "E01", "A1", "A4")  # the database has the eraser in the pen's slot, the camera sees it empty
+    assert store_of(r.run(build_command("store", object_ids=["P01"]), timeout=90)) == {"P01": "A1"}
+    assert r.ex.known_locations == {**r.ex.known_locations, "P01": "A1", "E01": "UNKNOWN"}
+    assert r.core.violations == []
+
+
+def test_store_leaves_the_item_when_the_slot_is_seen_to_be_taken(make):
+    r = make(level="areas", objects={"P01": item(452, 58, z=170, color=RED), "CT01": item(233, 240, color=BLUE)})
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    record(r, "CT01", "A1", "B1")
+    ev = r.run(build_command("store", object_ids=["P01"]), timeout=90)
+    assert store_of(ev) == {} and ev["store_result"]["skipped_objects"][0]["reason"] == "HOME_OCCUPIED"
+    assert r.closes() == [] and r.ex.mode == "IDLE"
+
+
+@pytest.mark.parametrize("source", ["Workbrench", "Place_L", "Place_R"])
+def test_named_items_are_put_into_the_slot_that_was_asked_for(make, source):
+    r = make(level="areas", objects={"P01": item(233, 240)}, check_target_full=False)
+    assert r.run(handover("P01", "A1", source))["outcome"] == "SUCCEEDED"
+    ev = r.run(handover("P01", source, "B1"))
+    assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+    assert tp.in_polygon(r.world.where("P01"), r.cfg["areas"]["B1"]["polygon"]) and r.core.violations == []
+    ev = r.run(handover("P01", "B1", "A1"))  # and straight from one slot to another
+    assert ev["outcome"] == "SUCCEEDED", ev.get("error")
+    assert tp.in_polygon(r.world.where("P01"), r.cfg["areas"]["A1"]["polygon"])
+
+
+@pytest.mark.parametrize("area", ["Place_L", "Place_R"])
+def test_store_collects_a_named_item_from_a_hand_over_area(make, area):
+    r = make(level="areas", objects={"P01": item(233, 240), "CT01": item(133, 240, color=BLUE)},
+             check_target_full=False)
+    assert r.run(handover("P01", "A1", area))["outcome"] == "SUCCEEDED"
+    ev = r.run(build_command("store", object_ids=["P01"], source_location=area), timeout=90)
+    assert store_of(ev) == {"P01": "A1"} and r.core.violations == []
+
+
+def test_a_slot_that_is_seen_to_be_taken_gets_nothing_on_top(make):
+    r = make(level="areas", objects={"P01": item(233, 240), "CT01": item(133, 240, color=BLUE)})
+    r.ex.known_locations["CT01"] = r.ex.inventory_catalog["CT01"]["location"] = "UNKNOWN"  # nobody recorded it
+    ev = r.run(handover("P01", "A1", "B1"))
+    assert ev["error"]["code"] == "WORKTOP_FULL" and r.ex.mode == "IDLE"
+    assert r.world.where("CT01") == pytest.approx((133, 240), abs=1)
+    assert tp.in_polygon(r.world.where("P01"), r.cfg["areas"]["A1"]["polygon"])

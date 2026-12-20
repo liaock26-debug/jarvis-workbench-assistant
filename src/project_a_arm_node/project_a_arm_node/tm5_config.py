@@ -137,6 +137,8 @@ DEFAULTS = {
         "threshold": 40,
         "settle_sec": 0.3,
         "retry_grasp": 1,
+        "check_target_full": True,    # areas: look at the desk / hand-over area for a free spot before the pick;
+                                      # false = never look, use the taught spot beside what the arm put there itself
         "return_if_target_full": True,  # target found full AFTER the pick: put the item back at its source
         "place_clearance_mm": 15.0,
         "grasp": {
@@ -504,6 +506,7 @@ def _perception(cfg, limits):
     per["threshold"] = int(_num(per["threshold"], 5, 400, "perception.threshold"))
     per["settle_sec"] = _num(per["settle_sec"], 0, 5, "perception.settle_sec")
     per["retry_grasp"] = int(_num(per["retry_grasp"], 0, 3, "perception.retry_grasp"))
+    _bool(per, "check_target_full", "perception")
     _bool(per, "return_if_target_full", "perception")
     per["place_clearance_mm"] = _num(per["place_clearance_mm"], 0, 80, "perception.place_clearance_mm")
     g = per["grasp"]

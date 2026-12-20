@@ -14,12 +14,16 @@ STORAGE_ZONES = ("A", "B")
 STORAGE_SLOTS = tuple(f"{zone}{number}" for zone in STORAGE_ZONES for number in range(1, 5))
 WORKTOP = "Workbrench"
 DELIVERY_LOCATIONS = ("Place_L", "Place_R")
-PICK_ALLOWED_LOCATIONS = STORAGE_SLOTS
-PLACE_ALLOWED_LOCATIONS = (WORKTOP, *DELIVERY_LOCATIONS)
 STORE_SOURCE_LOCATION = WORKTOP
+# `store` empties the desk by default; it may also collect named items from a hand-over area.
+STORE_SOURCE_LOCATIONS = (WORKTOP, *DELIVERY_LOCATIONS)
 STORE_ALLOWED_TARGETS = STORAGE_SLOTS
 TEAM_LOCATIONS = (*STORAGE_SLOTS, WORKTOP, *DELIVERY_LOCATIONS)
 VALID_LOCATIONS = TEAM_LOCATIONS
+# 2026-12-20: what was asked for decides. An item may be fetched from and put down at any place; the arm's
+# camera says whether it is there and whether there is room, and the inventory follows.
+PICK_ALLOWED_LOCATIONS = VALID_LOCATIONS
+PLACE_ALLOWED_LOCATIONS = VALID_LOCATIONS
 LOCATION_ROWS = tuple(
     (location, location[0], 1) if location in STORAGE_SLOTS else (location, location, None)
     for location in VALID_LOCATIONS
@@ -100,7 +104,7 @@ REQUIRED_FIELDS = {
     "cancel": ("target_request_id",),
 }
 OPTIONAL_FIELDS = {
-    "store": ("object_ids",),
+    "store": ("object_ids", "source_location"),
 }
 # Additive v1 extensions (2026-12-19), accepted only where a caller opts in or the field is optional:
 # - "photo": move to the taught photo pose above the desk and trigger the eye-in-hand camera
@@ -163,25 +167,19 @@ def require_finite(value, low, high, name):
 
 
 def validate_zone_constraints(data, valid_locations=VALID_LOCATIONS):
-    """Enforce pick (A1-A4/B1-B4) and place (Workbrench/Place_L/Place_R) zone restrictions."""
+    """Known places only, and never a blind sweep of a hand-over area. Any place may be source or target."""
     cmd = data["command"]
     for key in ("source_location", "target_location"):
         if key in data and data[key] not in valid_locations:
             raise ProtocolError("UNKNOWN_LOCATION", data[key])
-    if cmd in ("pick", "handover"):
+    if cmd == "store" and "source_location" in data:
         src = data["source_location"]
-        if src not in PICK_ALLOWED_LOCATIONS:
+        if src not in STORE_SOURCE_LOCATIONS:
             raise ProtocolError(
-                "INVALID_ZONE",
-                f"{cmd} source_location must be in storage slots A1-A4/B1-B4, got {src}",
-            )
-    if cmd in ("place", "handover"):
-        dst = data["target_location"]
-        if dst not in PLACE_ALLOWED_LOCATIONS:
-            raise ProtocolError(
-                "INVALID_ZONE",
-                f"{cmd} target_location must be Workbrench, Place_L, or Place_R, got {dst}",
-            )
+                "INVALID_ZONE", f"store source_location must be Workbrench, Place_L, or Place_R, got {src}")
+        if src != WORKTOP and not data.get("object_ids"):
+            # People put their own things there: never sweep a hand-over area, only collect named items.
+            raise ProtocolError("INVALID_REQUEST", "store from a hand-over area needs object_ids")
 
 
 def _validate_hint(hint):

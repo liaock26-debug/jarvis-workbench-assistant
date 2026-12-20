@@ -1,7 +1,12 @@
-"""Durable arm receipts for both simulated and cross-device physical arms."""
+"""Durable arm receipts for both simulated and cross-device physical arms.
+
+The database follows the arm: what its camera saw and what it verifiably did replaces the record, and a record that
+says otherwise never stops or fails a task. Only a finished task without its evidence is an error here.
+"""
 import json
 
 from project_a_arm_node.protocol import STORAGE_SLOTS, VALID_LOCATIONS, WORKTOP
+from project_a_llm.inventory import rehome, settle
 
 
 class ArmTracking:
@@ -67,45 +72,38 @@ class ArmTracking:
                 or event.get("held_object") == oid or (err.get("object_id") not in (None, oid))
                 or not (where in VALID_LOCATIONS or where == "UNKNOWN")):
             return None
-        self.db.execute("UPDATE objects SET location=? WHERE object_id=?", (where, oid))
+        settle(self.db, oid, where)
         return where
+
+    def reconcile_gripper(self, held):
+        """An idle arm says what it holds; a record that disagrees is corrected. Returns True on a change."""
+        with self.db:
+            changed = self.db.execute("UPDATE objects SET location='UNKNOWN' WHERE location='GRIPPER' AND object_id<>?",
+                                      (held or "",)).rowcount
+            if held:
+                changed += self.db.execute("UPDATE objects SET location='GRIPPER' WHERE object_id=? AND location<>'GRIPPER'",
+                                           (held,)).rowcount
+        return bool(changed)
 
     def _finish_store(self, request, event, confirmed):
         summary = event.get("store_result")
         if not isinstance(summary, dict) or not isinstance(summary.get("stored_objects"), list):
             return "MISSING_VERIFIED_MILESTONE" if event.get("outcome") == "SUCCEEDED" else None
-        error = None
+        error, area = None, request.get("source_location") or WORKTOP
         can_recover = event.get("outcome") == "SUCCEEDED" and (
             event.get("physical_completion") is True or event.get("simulated") is True
         )
         for item in summary["stored_objects"]:
-            if not isinstance(item, dict):
-                error = "DATABASE_LOCATION_CONFLICT"
+            oid, target = (item.get("object_id"), item.get("target_location")) if isinstance(item, dict) else (None, None)
+            if not isinstance(oid, str) or not oid or target not in STORAGE_SLOTS:
+                error = "MISSING_VERIFIED_MILESTONE"
                 continue
-            oid, target = item.get("object_id"), item.get("target_location")
-            if not isinstance(oid, str) or not oid:
-                error = "DATABASE_LOCATION_CONFLICT"
+            if oid in confirmed:
+                continue  # its own place_completed event already settled it
+            if not can_recover or event.get("held_object") == oid:
+                error = error or "MISSING_VERIFIED_MILESTONE"
                 continue
-            registered = self.db.execute(
-                "SELECT location, home_location FROM objects WHERE object_id=?", (oid,)
-            ).fetchone()
-            if (not registered or item.get("source_location") != WORKTOP or target not in STORAGE_SLOTS
-                    or (request.get("object_ids") and oid not in request["object_ids"])
-                    or (oid in confirmed and confirmed[oid] != target)
-                    or (oid not in confirmed and registered["home_location"] != target)):
-                error = "DATABASE_LOCATION_CONFLICT"
-                continue
-            if oid not in confirmed or registered["location"] != target:
-                if not can_recover or event.get("held_object") == oid:
-                    error = error or "MISSING_VERIFIED_MILESTONE"
-                    continue
-                occupied = self.db.execute(
-                    "SELECT 1 FROM objects WHERE location=? AND object_id<>?", (target, oid)
-                ).fetchone()
-                if occupied:
-                    error = "DATABASE_LOCATION_CONFLICT"
-                    continue
-                self.db.execute("UPDATE objects SET location=? WHERE object_id=?", (target, oid))
+            settle(self.db, oid, target)  # wherever the record had it, the arm reports it put away there
             confirmed[oid] = target
 
         skipped_objects = summary.get("skipped_objects")
@@ -117,7 +115,7 @@ class ArmTracking:
                     and oid and oid not in confirmed):
                 self.db.execute(
                     "UPDATE objects SET location='UNKNOWN' WHERE object_id=? AND location=?",
-                    (oid, WORKTOP),
+                    (oid, area),
                 )
             elif (skipped.get("reason") == "ITEM_LOST_IN_TRANSIT" and isinstance(oid, str)
                     and oid and oid not in confirmed):
@@ -148,23 +146,16 @@ class ArmTracking:
                 cmd = req["command"]
                 oid = req.get("object_id")
                 location = self._object_location(oid)
-                error = None
-                if cmd == "place":
-                    if location != "GRIPPER":
-                        error = "DATABASE_SOURCE_CONFLICT"
-                elif cmd in ("pick", "handover"):
-                    if location is None or location not in (req.get("source_location"), "UNKNOWN"):
-                        error = "DATABASE_SOURCE_CONFLICT"
                 receipt = dict(
                     schema_version="1.0",
                     boot_id=boot,
                     request_id=rid,
                     command=cmd,
                     simulated=simulated,
-                    execution="tracking_error" if error else "running",
-                    error=error,
+                    execution="running",
+                    error=None,
                     database_location=location,
-                    terminal=bool(error),
+                    terminal=False,
                 )
                 self.db.execute(
                     "INSERT INTO arm_receipts VALUES (?,?,?,?,?,?,?)",
@@ -174,7 +165,7 @@ class ArmTracking:
                         json.dumps(req, ensure_ascii=False),
                         seq,
                         location,
-                        int(bool(error)),
+                        0,
                         json.dumps(receipt, ensure_ascii=False),
                     ),
                 )
@@ -192,25 +183,27 @@ class ArmTracking:
             object_found_flag = bool(prev_receipt.get("object_found", False))
             scan_summary = prev_receipt.get("workspace_scan")
             stored_locations = prev_receipt.get("database_locations", {})
+            home_changed = prev_receipt.get("home_changed")
 
-            if kind == "workspace_scanned" and event.get("location") == WORKTOP:
+            if kind == "workspace_scanned" and event.get("location") == (req.get("source_location") or WORKTOP):
+                area = event["location"]
                 rec_ids = [str(x) for x in (event.get("recognized_objects") or [])]
                 for rec_oid in rec_ids:
                     self.db.execute(
                         "UPDATE objects SET location=? WHERE object_id=? AND location<>'GRIPPER'",
-                        (WORKTOP, rec_oid),
+                        (area, rec_oid),
                     )
                 if not req.get("object_ids"):
                     if rec_ids:
                         placeholders = ",".join("?" for _ in rec_ids)
                         self.db.execute(
                             f"UPDATE objects SET location='UNKNOWN' WHERE location=? AND object_id NOT IN ({placeholders})",
-                            (WORKTOP, *rec_ids),
+                            (area, *rec_ids),
                         )
                     else:
                         self.db.execute(
                             "UPDATE objects SET location='UNKNOWN' WHERE location=?",
-                            (WORKTOP,),
+                            (area,),
                         )
                 scan_summary = {
                     "is_empty": bool(event.get("is_empty")),
@@ -223,23 +216,15 @@ class ArmTracking:
                 found_oid = event.get("object_id") or req.get("object_id")
                 found_loc = event.get("location") or req.get("source_location")
                 if found_oid and found_loc in VALID_LOCATIONS:
-                    self.db.execute(
-                        "UPDATE objects SET location=? WHERE object_id=? AND location='UNKNOWN'",
-                        (found_loc, found_oid),
-                    )
+                    settle(self.db, found_oid, found_loc)  # seen there: whatever the record said
                     if req.get("object_id") == found_oid:
                         location = found_loc
 
             elif kind == "pick_completed":
                 picked_oid = event.get("object_id") or req.get("object_id")
                 if picked_oid:
-                    changed = self.db.execute(
-                        "UPDATE objects SET location='GRIPPER' WHERE object_id=?",
-                        (picked_oid,),
-                    )
-                    if changed.rowcount != 1 and cmd in ("pick", "handover"):
-                        error = "DATABASE_LOCATION_CONFLICT"
-                    elif req.get("object_id") == picked_oid:
+                    settle(self.db, picked_oid, "GRIPPER")
+                    if req.get("object_id") == picked_oid:
                         location = "GRIPPER"
 
             elif kind == "place_completed" and event.get("verified") is True:
@@ -247,22 +232,14 @@ class ArmTracking:
                 dst = event.get("target_location")
                 if dst not in VALID_LOCATIONS:
                     raise ValueError(f"Unknown verified destination: {dst}")
-                if (
-                    cmd in ("place", "handover")
-                    and not event.get("abort_return")
-                    and dst != req.get("target_location")
-                ):
-                    raise ValueError("Arm destination does not match request")
                 if placed_oid:
-                    changed = self.db.execute(
-                        "UPDATE objects SET location=? WHERE object_id=?",
-                        (dst, placed_oid),
-                    )
-                    if changed.rowcount != 1 and cmd in ("place", "handover"):
-                        error = "DATABASE_LOCATION_CONFLICT"
-                    elif req.get("object_id") == placed_oid:
+                    settle(self.db, placed_oid, dst)
+                    if req.get("object_id") == placed_oid:
                         location = dst
-                    elif cmd == "store" and not event.get("abort_return") and changed.rowcount == 1:
+                        if not event.get("abort_return") and dst == req.get("target_location"):
+                            # 「把筆放到 A3」 was asked for and done: from now on A3 is its slot.
+                            home_changed = rehome(self.db, placed_oid, dst) or home_changed
+                    elif cmd == "store" and not event.get("abort_return"):
                         stored_locations[placed_oid] = dst
 
             elif kind == "task_completed":
@@ -271,9 +248,11 @@ class ArmTracking:
                 err_code = err_obj.get("code") if isinstance(err_obj, dict) else None
                 oid = req.get("object_id")
 
-                if oid:
-                    cur_loc = self._object_location(oid)
-                    trusted = self._arm_safe_location(oid, event)
+                if oid and (known := self._object_location(oid)) is not None:
+                    cur_loc = known
+                    missed = (err_code in ("OBJECT_NOT_FOUND", "ITEM_NOT_IN_AREA", "WRONG_OBJECT_IN_SLOT")
+                              and event.get("held_object") != oid)
+                    trusted = None if missed else self._arm_safe_location(oid, event)
                     if trusted:
                         cur_loc = trusted
                     elif err_code == "ITEM_LOST_IN_TRANSIT" and event.get("held_object") != oid:
@@ -284,15 +263,18 @@ class ArmTracking:
                         # The fingers closed on nothing: the item is still where it was picked from.
                         back = event.get("object_location") or req.get("source_location")
                         if cur_loc == "GRIPPER" and back in VALID_LOCATIONS:
-                            self.db.execute("UPDATE objects SET location=? WHERE object_id=?", (back, oid))
+                            settle(self.db, oid, back)
                             cur_loc = back
-                    elif err_code in ("OBJECT_NOT_FOUND", "ITEM_NOT_IN_AREA") and event.get("held_object") != oid:
-                        # Camera confirmed the requested slot does not contain the item.
+                    elif missed:
+                        # Not seen where the arm looked. A record of another place, not looked at yet, stays.
                         self.db.execute(
                             "UPDATE objects SET location='UNKNOWN' WHERE object_id=? AND location=?",
                             (oid, req.get("source_location")),
                         )
                         cur_loc = self._object_location(oid)
+                        other = err_obj.get("looks_like") or err_obj.get("observed_object_id")
+                        if other and other != oid and self._object_location(other) not in (None, "GRIPPER"):
+                            settle(self.db, other, req["source_location"])  # what the camera saw there instead
                     elif event.get("held_object") == oid:
                         self.db.execute(
                             "UPDATE objects SET location='GRIPPER' WHERE object_id=?",
@@ -376,6 +358,8 @@ class ArmTracking:
             )
             if scan_summary is not None:
                 receipt["workspace_scan"] = scan_summary
+            if home_changed:
+                receipt["home_changed"] = home_changed
             if cmd == "store":
                 receipt["database_locations"] = stored_locations
             if event.get("store_result") is not None:

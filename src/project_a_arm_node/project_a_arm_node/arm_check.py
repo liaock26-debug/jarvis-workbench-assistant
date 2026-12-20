@@ -43,6 +43,15 @@ def warn(text):
     print(f"{YELLOW}[WARN]{END} {text}", flush=True)
 
 
+def init_ros_keep_sigint():
+    """rclpy.init() whose default SIGINT handler does not shut ROS down: with the default one Ctrl+C killed
+    the context first, so StopAndClearBuffer could never be sent and the arm kept moving."""
+    import rclpy
+    from rclpy.signals import SignalHandlerOptions
+    if not rclpy.ok():
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+
+
 def tcp_open(host, port, timeout=1.0):
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -522,7 +531,7 @@ def publish_operator(action):
 
 def robot_node_running():
     import rclpy
-    rclpy.init()
+    init_ros_keep_sigint()
     node = rclpy.create_node("project_a_arm_check_probe")
     time.sleep(1.5)
     names = [n for n, _ns in node.get_node_names_and_namespaces()]
@@ -568,8 +577,7 @@ def main(argv=None):
     if args.verb in ("guided", "goto") and robot_node_running():
         bad("robot_node 正在執行：guided / goto 和 robot_node 不能同時控制手臂，請先停掉 robot_node")
         return 2
-    if not rclpy.ok():
-        rclpy.init()
+    init_ros_keep_sigint()
     drv = Tm5Driver(config=cfg, armed=True, allow_unverified=True, logger=print)
     try:
         ready = read_only_checks(drv, cfg, args.skip_network)
@@ -589,8 +597,10 @@ def main(argv=None):
                 return goto(drv, cfg, Guide(args.yes), args.where, hover=not args.touch)
             guided(drv, cfg, Guide(args.yes), args.slot, args.object, args.source, args.target, args.dry_offset)
         except KeyboardInterrupt:
-            drv.stop_motion()
-            bad("Ctrl+C：已送出停止（StopAndClearBuffer）")
+            if drv.stop_motion():
+                bad("Ctrl+C：已送出停止（StopAndClearBuffer）")
+            else:
+                bad("Ctrl+C：停止指令沒有送成功！請立刻按實體急停")
             return 130
         except (ArmDriverError, ArmInterrupted) as err:
             drv.stop_motion()

@@ -4,6 +4,25 @@ from uuid import NAMESPACE_URL, uuid5
 from project_a_llm.workbench_layout import TEMPORARY_LOCATIONS
 
 
+CLEAN_MISS_CODES = ("OBJECT_NOT_FOUND", "ITEM_NOT_IN_AREA", "WRONG_OBJECT_IN_SLOT", "GRASP_REFUSED")
+
+
+def clean_miss(report):
+    """The arm looked, moved nothing and is free again, so other items may still be carried."""
+    error = report.get("error") if isinstance(report, dict) else None
+    return (isinstance(error, dict) and error.get("code") in CLEAN_MISS_CODES and error.get("arm_safe") is True
+            and not error.get("holding") and not report.get("held_object")
+            and report.get("database_location") != "GRIPPER")
+
+
+def only_clean_misses(receipt):
+    """True when every failed arm report of this action receipt is a clean miss."""
+    if not isinstance(receipt, dict) or receipt.get("error"):
+        return False
+    failed = [r for r in receipt.get("receipts") or [] if r.get("execution") != "completed"]
+    return bool(failed) and all(clean_miss(r) for r in failed)
+
+
 def finish_action(args, actor, turn_id, data, publish, emit, arm_execute=None):
     action = args["action"]
     if "clarification" in data:

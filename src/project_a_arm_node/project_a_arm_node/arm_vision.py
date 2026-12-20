@@ -20,7 +20,8 @@ import sys
 import time
 from pathlib import Path
 
-from project_a_arm_node.arm_check import Guide, _open_site, bad, fmt, ok, read_still_pose, robot_node_running, warn
+from project_a_arm_node.arm_check import (
+    Guide, _open_site, bad, fmt, init_ros_keep_sigint, ok, read_still_pose, robot_node_running, warn)
 from project_a_arm_node.driver_base import ArmDriverError, ArmInterrupted
 from project_a_arm_node.tm5_config import MODULES, ConfigError, load_config
 from project_a_arm_node.tm5_driver import OPERATOR_TOPIC, Tm5Driver, _OperatorCtx
@@ -94,9 +95,7 @@ class Session:
 
     def __init__(self, cfg, guide, link=None):
         if link is None:
-            import rclpy
-            if not rclpy.ok():
-                rclpy.init()
+            init_ros_keep_sigint()
         self.own = link is None
         self.cfg = cfg
         self.guide = guide
@@ -466,8 +465,7 @@ def main(argv=None):
         return 2
     if args.verb == "gripper":
         import rclpy
-        if not rclpy.ok():
-            rclpy.init()
+        init_ros_keep_sigint()
         try:
             return step_gripper(cfg, args.config, guide)
         finally:
@@ -486,8 +484,10 @@ def main(argv=None):
         if args.verb == "look":
             return step_look(sess, args.arg or "ALL")
     except KeyboardInterrupt:
-        sess.drv.stop_motion()
-        bad("Ctrl+C：已送出停止")
+        if sess.drv.stop_motion():
+            bad("Ctrl+C：已送出停止")
+        else:
+            bad("Ctrl+C：停止指令沒有送成功！請立刻按實體急停")
         return 130
     except (ArmDriverError, ArmInterrupted) as err:
         sess.drv.stop_motion()

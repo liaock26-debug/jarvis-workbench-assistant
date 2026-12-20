@@ -274,6 +274,7 @@ class VoiceLoop:
         # Kept short: in a noisy hall, chatter heard after a long window was taken as a command.
         self.idle_seconds = float(os.getenv("PROJECT_A_VOICE_IDLE_SECONDS", "15"))
         self.status = dict(active=False, phase="off", text="", error="")
+        self.listen_until = None    # end of the current follow-up window (None: no limit)
         self.tts = TtsSynthesizer()
         self.muted = False          # microphones ignored, worker kept loaded (POST /api/voice mute)
         self.speak_when_off = False  # set by the first spoken typed turn: announcements are said aloud
@@ -389,6 +390,9 @@ class VoiceLoop:
             result = dict(self.status, wake_name=self.wake_name, tts=self.tts.status(),
                           wake_threshold=getattr(self, "wake_threshold", None) if self.status.get("active") else default_wake_threshold(),
                           preload=dict(self.preload_state), muted=self.muted, saying=self.speaker.current)
+            if result.get("phase") in ("awakened", "listening", "empty") and self.listen_until:
+                # For the 「請說話」 sign on the pages: time left before Jarvis goes back to standby.
+                result["listen_seconds_left"] = max(0, round(self.listen_until - time.monotonic()))
             result["playing"] = self.playback is not None
             if self.playback is not None:
                 started, levels = self.playback
@@ -400,10 +404,17 @@ class VoiceLoop:
             return result
 
     def room_is_noisy(self):
-        """Steady background above PROJECT_A_FOLLOWUP_NOISE_DBFS (default -45 dBFS, people talking nearby)."""
+        """Steady background above PROJECT_A_FOLLOWUP_NOISE_DBFS (people talking nearby).
+
+        Default -27 dBFS: the two USB microphones are mixed with +18 dB, so a quiet lab already measures
+        about -40. With the old -45 every answer ended in standby (2026-12-20)."""
         with self.lock:
             ambient = (self.status.get("diagnostics") or {}).get("ambient_dbfs")
-        return ambient is not None and ambient > float(os.getenv("PROJECT_A_FOLLOWUP_NOISE_DBFS", "-45"))
+        return ambient is not None and ambient > float(os.getenv("PROJECT_A_FOLLOWUP_NOISE_DBFS", "-27"))
+
+    def voiceprint_running(self):
+        running = getattr(self.node, "voiceprint_running", None)
+        return bool(running and running())
 
     def telemetry(self, event):
         with self.lock:
@@ -819,13 +830,16 @@ class VoiceLoop:
             # Keep this sentence excluded for a moment: its echo may still reach the microphone.
             self.command(op="barge", enabled=self.barge_hold, spoken=text, echo_seconds=1.5)
 
-    def submit_when_free(self, text, think, speech_ended_at, wait_seconds=120, speech_ended_mono=None):
+    def submit_when_free(self, text, think, speech_ended_at, wait_seconds=120, speech_ended_mono=None,
+                         speech_started_mono=None):
         """Hand an utterance to the chat node; if it is busy (e.g. the arm is carrying out an
         approved borrow in the background), wait for it instead of ending the voice conversation."""
         started, told = time.monotonic(), False
         while not self.stop_event.is_set():
             try:
                 extra = {} if speech_ended_mono is None else dict(speech_ended_mono=speech_ended_mono)
+                if speech_started_mono is not None:
+                    extra["speech_started_mono"] = speech_started_mono
                 return self.node.submit(self.sid, text, think, from_voice=True, speech_ended_at=speech_ended_at,
                                         **extra)
             except ValueError as error:
@@ -1144,7 +1158,8 @@ class VoiceLoop:
                         if not self.always_listen and remaining <= 0:
                             self.update("idle_timeout")
                             break
-                        if not self.always_listen and not use_wake_buffer and self.room_is_noisy():
+                        if (not self.always_listen and not use_wake_buffer and self.room_is_noisy()
+                                and not self.voiceprint_running()):
                             # Chatter nearby would be taken as a command: ask for the wake word again.
                             self.update("noisy_wake_only")
                             break
@@ -1164,6 +1179,8 @@ class VoiceLoop:
                         pressed_at = getattr(self, "manual_wake_at", -99.0)
                         forced = time.monotonic() - pressed_at < 15
                         self.manual_wake_at = -99.0
+                        follow_up = not self.always_listen and not use_wake_buffer and not forced
+                        self.listen_until = None if self.always_listen else last_input + self.idle_seconds
                         # pressed_at: the worker starts a key-started capture just before the press
                         self.command(op="listen", timeout=listen_timeout, use_wake_buffer=use_wake_buffer,
                                      capture=capture, forced=forced, pressed_at=pressed_at if forced else None)
@@ -1175,6 +1192,11 @@ class VoiceLoop:
                             break  # heard before the mute took effect: ignored
                         text = fix_transcript(normalize_utterance(event.get("text", ""), self.wake_name))
                         if not text:
+                            continue
+                        if (follow_up and self.room_is_noisy() and not self.node.known_voice(
+                                event.get("speech_started_mono"), event.get("speech_ended_mono"))):
+                            # A crowd nearby and none of the registered voices in it: not meant for Jarvis.
+                            self.update("other_voice", text=text)
                             continue
                         last_input = time.monotonic()
                         timing = {key: event.get(key) for key in ("endpoint_ms", "asr_ms", "speech_ms", "early_endpoint")}
@@ -1191,7 +1213,8 @@ class VoiceLoop:
                             self.finish_conversation(text, "phrase")
                             break
                         tid = self.submit_when_free(text, think, event.get("speech_ended_at"),
-                                                    speech_ended_mono=event.get("speech_ended_mono"))
+                                                    speech_ended_mono=event.get("speech_ended_mono"),
+                                                    speech_started_mono=event.get("speech_started_mono"))
                         if tid is None:
                             continue
                         with self.lock:

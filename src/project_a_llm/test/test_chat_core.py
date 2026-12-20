@@ -68,7 +68,7 @@ def test_my_query_keeps_actor_scope_when_model_omits_it():
     def query(args, actor):
         seen.append((args, actor))
         return {}
-    run_turn(Model(), [], "我的筆在哪", "U_A", False, query, lambda *a, **k: None)
+    run_turn(Model(), [], "幫我查一下我的筆放在哪一格比較好找", "U_A", False, query, lambda *a, **k: None)
     assert seen[0][0]["person"] == "@me"
     assert seen[0][1] == "U_A"
 

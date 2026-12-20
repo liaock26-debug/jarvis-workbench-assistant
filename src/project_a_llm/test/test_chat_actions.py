@@ -90,7 +90,7 @@ def test_home_change_reply_uses_the_database_receipt():
         return {"execution": "updated", "object_id": "CT01", "home_location": "B3", "location": "B1"}
 
     history = run_turn(Model("test"), [], "把立可帶的預設位置改為 B3。", "U_B", False, tool, lambda *a, **kw: None)
-    assert history[-1]["content"] == "已把立可帶的歸位格登記為 B3，現址是 B1。"
+    assert history[-1]["content"] == "立可帶的預設位置已改為 B3，現在放在 B1。"
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -126,6 +126,40 @@ def test_tidy_scope_excludes_delivery_area(person, expected):
         data = execute(db, dict(action="tidy", item="", location="", person=person), "清理我的桌面", "U_A")
         assert {task["object_id"] for task in data["tasks"]} == expected
         assert all(task["source_location"] == "Workbrench" for task in data["tasks"])
+
+
+@pytest.mark.parametrize("spoken,target", zip(("左交付區", "右交付區"), DELIVERY_LOCATIONS))
+def test_item_on_the_desk_is_delivered_directly(spoken, target):
+    with sqlite3.connect(":memory:") as db:
+        db.row_factory = sqlite3.Row
+        initialize(db)
+        db.executemany("INSERT INTO users VALUES (?,?,?)", DEMO_USERS)
+        seed_objects(db)
+        db.execute("UPDATE objects SET location='Workbrench' WHERE object_id='P01'")
+        db.commit()
+        phrase = "把我的筆放到" + spoken
+        assert execute(db, storage_command(phrase), phrase, "U_A") == {
+            "tasks": [{"object_id": "P01", "source_location": "Workbrench", "target_location": target,
+                       "sources": ["Workbrench", "A1"], "recorded_location": "Workbrench"}]}
+        db.rollback()
+        # "Bring me the pen" although the record says it is on the desk: the arm looks in its slot instead of
+        # refusing because of the record.
+        again = execute(db, dict(action="pick", item="筆", location="", person=""), "拿筆", "U_A")["tasks"]
+        assert [(t["sources"], t["recorded_location"], t["target_location"]) for t in again] == [
+            (["A1"], "Workbrench", "Workbrench")]
+        db.rollback()
+        back = execute(db, dict(action="restore", item="筆", location="", person=""), "把筆放回原位", "U_A")
+        assert back["store_request"] == {"command": "store", "object_ids": ["P01"]}
+        db.rollback()
+        into = execute(db, dict(action="place", item="筆", location="A2", person=""), "把筆放到 A2", "U_A")["tasks"]
+        assert [(t["source_location"], t["target_location"]) for t in into] == [("Workbrench", "A2")]
+        db.rollback()
+        # From one hand-over area to the other one, when told to.
+        other = next(loc for loc in DELIVERY_LOCATIONS if loc != target)
+        db.execute("UPDATE objects SET location=? WHERE object_id='P01'", (other,))
+        db.commit()
+        moved = execute(db, storage_command(phrase), phrase, "U_A")["tasks"]
+        assert [(t["source_location"], t["target_location"]) for t in moved] == [(other, target)]
 
 
 def test_legacy_layout_migrates_idempotently():
@@ -175,7 +209,8 @@ def test_delivery_plans_use_canonical_targets(spoken, target):
         db.commit()
         phrase = "把我的筆芯盒放到" + spoken
         assert execute(db, storage_command(phrase), phrase, "U_B") == {
-            "tasks": [{"object_id": "LEAD01", "source_location": "B2", "target_location": target}]}
+            "tasks": [{"object_id": "LEAD01", "source_location": "B2", "target_location": target,
+                       "sources": ["B2", "Workbrench"], "recorded_location": "B2"}]}
         db.rollback()
         phrase = "把筆芯盒放到交付區"
         with pytest.raises(ValueError, match="明確指定"):
@@ -185,9 +220,12 @@ def test_delivery_plans_use_canonical_targets(spoken, target):
         with pytest.raises(ValueError, match="Place_L.*Place_R"):
             execute(db, storage_command(phrase), phrase, "U_B")
         db.rollback()
-        phrase = "把筆芯盒的預設位置改為A2"
-        with pytest.raises(ValueError, match="物主的 B 區"):
+        phrase = "把筆芯盒的預設位置改為A1"
+        with pytest.raises(ValueError, match="A1 是員工A的筆的收納格"):
             execute(db, storage_command(phrase), phrase, "U_B")
+        db.rollback()
+        phrase = "把筆芯盒的預設位置改為A2"  # nobody's slot: the owner's word is enough, also in the other zone
+        assert execute(db, storage_command(phrase), phrase, "U_B")["home_location"] == "A2"
 
 
 @pytest.mark.parametrize("text,action,item", [

@@ -135,7 +135,7 @@ def test_restart_marks_unfinished_unknown():
 @pytest.mark.parametrize('physical,occupied,expected,error', [
     (True, False, 'A1', None),
     (False, False, 'UNKNOWN', 'MISSING_VERIFIED_MILESTONE'),
-    (True, True, 'UNKNOWN', 'DATABASE_LOCATION_CONFLICT'),
+    (True, True, 'A1', None),  # the record had the eraser there: what the arm did wins, the record is corrected
 ])
 def test_store_terminal_recovers_missing_place_event(physical, occupied, expected, error):
     db = sqlite3.connect(':memory:')
@@ -154,5 +154,7 @@ def test_store_terminal_recovers_missing_place_event(physical, occupied, expecte
     assert receipt['error'] == error
     assert receipt['database_locations'] == ({'P01': expected} if error is None else {})
     assert db.execute("SELECT location FROM objects WHERE object_id='P01'").fetchone()[0] == expected
+    assert db.execute("SELECT location FROM objects WHERE object_id='E01'").fetchone()[0] == (
+        'UNKNOWN' if occupied else 'A4')
     assert tracker.consume(terminal) == receipt
     assert not tracker.busy()

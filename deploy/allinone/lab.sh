@@ -86,6 +86,7 @@ stage0() {
   os="$(lsb_release -ds 2>/dev/null || grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '"')"
   case "$os" in *22.04*) pass "作業系統：$os" ;; *) warn "作業系統：$os（只在 Ubuntu 22.04 驗證過）" ;; esac
   if [ -f /opt/ros/humble/setup.bash ]; then pass "ROS 2 Humble：/opt/ros/humble"
+  elif [ -f /opt/ros/jazzy/setup.bash ]; then warn "ROS 2 Jazzy：/opt/ros/jazzy（沒有 Humble；這個組合沒有正式驗證過）"   # lab-PC patch 2026-12-20
   else fail "找不到 ROS 2 Humble（/opt/ros/humble/setup.bash）"; hint "這台電腦不能跑 Jarvis；請改用有 ROS 2 Humble 的電腦"; hard=1; fi
   if command -v colcon >/dev/null; then pass "colcon 有"; else fail "沒有 colcon"; missing+=(python3-colcon-common-extensions); hard=1; fi
   if python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then pass "Python $(python3 -V 2>&1 | cut -d' ' -f2)"

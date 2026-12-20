@@ -9,11 +9,9 @@ from collections import OrderedDict
 from project_a_arm_node.protocol import (
     DEFAULT_ACTION_TIMEOUT_SEC,
     DEFAULT_INVENTORY,
-    PICK_ALLOWED_LOCATIONS,
-    PLACE_ALLOWED_LOCATIONS,
     STORAGE_SLOTS,
     TEAM_LOCATIONS,
-    WORKTOP,
+    STORE_SOURCE_LOCATIONS,
 )
 
 TOPIC = "/project_a/workbench/state"
@@ -122,15 +120,8 @@ class WorkbenchLink:
                 row = rows[0]
                 if plan.get("user_id") and plan.get("user_id") != row["owner"]:
                     raise ValueError("Selected user does not own this object")
-                if command in ("pick", "handover") and plan["source_location"] not in PICK_ALLOWED_LOCATIONS:
-                    raise ValueError("pick/handover source_location must be A1–A4 or B1–B4")
-                if command in ("place", "handover") and plan["target_location"] not in PLACE_ALLOWED_LOCATIONS:
-                    raise ValueError("place/handover target_location must be Workbrench, Place_L, or Place_R")
-                expected_source = "GRIPPER" if command == "place" else plan["source_location"]
-                if row["location"] != expected_source:
-                    raise ValueError(
-                        f"Inventory location is {row['location']}, expected {expected_source}"
-                    )
+                # The mirror never refuses a place: the request says where to look, the arm's camera whether the
+                # item is there, and observe_event() then corrects the mirror.
             elif command == "store":
                 if not self.snapshot or not self.snapshot.get("objects"):
                     raise ValueError("Publish inventory before running store")
@@ -170,6 +161,9 @@ class WorkbenchLink:
         for row in self.snapshot["objects"]:
             if row["object_id"] == obj_id:
                 row["location"] = location if location in (*TEAM_LOCATIONS, "GRIPPER") else "UNKNOWN"
+                for other in self.snapshot["objects"]:  # a slot holds one thing: the older record was wrong
+                    if location in STORAGE_SLOTS and other is not row and other["location"] == location:
+                        other["location"] = "UNKNOWN"
                 return True
         return False
 
@@ -188,9 +182,9 @@ class WorkbenchLink:
                 return
             kind = event.get("event")
             dirty = False
-            if kind == "workspace_scanned" and event.get("location") == WORKTOP:
+            if kind == "workspace_scanned" and event.get("location") in STORE_SOURCE_LOCATIONS:
                 for oid in event.get("recognized_objects") or ():
-                    dirty |= self._set_object_location_locked(oid, WORKTOP)
+                    dirty |= self._set_object_location_locked(oid, event["location"])
             elif kind == "pick_completed" and event.get("object_id"):
                 dirty |= self._set_object_location_locked(event["object_id"], "GRIPPER")
             elif kind == "place_completed" and event.get("verified") is True and event.get("object_id"):

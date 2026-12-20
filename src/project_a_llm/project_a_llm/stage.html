@@ -59,7 +59,13 @@ body{background:
 #bot{width:100%;height:100%;overflow:visible}
 #stateWord{margin-top:.4vh;font-size:3.8vh;font-weight:800;letter-spacing:.6vh;color:var(--line);text-shadow:0 0 2vh rgba(53,214,245,.6);display:flex;align-items:center;gap:1.2vh}
 #stateWord small{font:600 1.8vh var(--mono);letter-spacing:.3vh;color:var(--muted);text-shadow:none}
-#caption{margin-top:2.6vh;width:100%;max-width:62vw;text-align:center;min-height:17vh}
+/* when may I talk? */
+#talkSign{margin-top:1.2vh;height:6vh;padding:0 3vh;border-radius:3vh;display:flex;align-items:center;font-size:3.2vh;font-weight:800;white-space:nowrap;border:.3vh solid transparent;color:var(--muted)}
+#talkSign.off,#talkSign.wait{font-size:2.3vh;font-weight:600}
+#talkSign.now{background:var(--ok);color:#04210f;animation:talkNow 1.1s ease-in-out infinite alternate}
+#talkSign.rec{border-color:var(--ok);color:var(--ok)}
+@keyframes talkNow{from{box-shadow:0 0 1vh rgba(79,227,156,.35)}to{box-shadow:0 0 4.5vh rgba(79,227,156,.95)}}
+#caption{margin-top:1.4vh;width:100%;max-width:62vw;text-align:center;min-height:17vh}
 #heard{font-size:2.6vh;color:var(--muted);min-height:3.4vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .4s}
 #heard .who{font-weight:800;margin-right:.4vh}
 #reply{margin-top:1.4vh;font-size:4.4vh;font-weight:700;line-height:1.35;color:var(--text);
@@ -80,6 +86,24 @@ body{background:
 #desk .empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:2.2vh;opacity:.7}
 #desk .zone{position:absolute;bottom:1vh;font-size:1.6vh;color:var(--muted);opacity:0}
 #desk .zone.show{opacity:.9} #zoneL{left:2vh} #zoneR{right:2vh}
+
+/* ===== typed prompt: one slim row under the desk items ===== */
+#typed{position:fixed;left:50%;bottom:.5vh;transform:translateX(-50%);z-index:7;width:34vw;height:4.8vh;display:flex;align-items:center;gap:.8vh;
+ padding:.5vh .7vh;border-radius:99px;background:rgba(8,18,32,.94);border:.2vh solid var(--line-dim);transition:border-color .3s,box-shadow .3s}
+#typed:focus-within{border-color:var(--line);box-shadow:0 0 2.4vh rgba(53,214,245,.35)}
+#typed button{flex:none;height:100%;border:0;border-radius:99px;font:800 1.8vh var(--font);cursor:pointer}
+#typed .who{flex:none;height:100%;display:flex;gap:.3vh}
+#typed .who button{width:3.8vh;background:rgba(127,155,184,.18);color:var(--muted)}
+#typed .who button[data-u=U_A][aria-pressed=true]{background:var(--ua);color:#06101c}
+#typed .who button[data-u=U_B][aria-pressed=true]{background:var(--ub);color:#06101c}
+#typedText{flex:1;min-width:0;height:100%;border:0;outline:0;background:transparent;color:var(--text);font:600 2vh var(--font)}
+#typedText::placeholder{color:var(--muted);opacity:.8}
+#typedSend{padding:0 1.8vh;background:var(--line);color:#06101c}
+#typedSend:disabled{opacity:.45}
+#typed button:focus-visible{outline:.25vh solid #fff}
+#typedNote{position:fixed;left:50%;bottom:25.5vh;transform:translateX(-50%);z-index:9;max-width:46vw;padding:.7vh 2vh;border-radius:99px;
+ background:rgba(12,26,46,.97);border:.2vh solid var(--pause);color:var(--pause);font-size:2vh;font-weight:700;opacity:0;pointer-events:none;transition:opacity .3s}
+#typedNote.show{opacity:1}
 
 /* ===== items (one floating layer so they can fly) ===== */
 #items{position:fixed;inset:0;pointer-events:none;z-index:5}
@@ -223,6 +247,7 @@ body{background:
    </svg>
   </div>
   <div id="stateWord"><span id="stateText">待命</span></div>
+  <div id="talkSign" role="status"></div>
   <div id="caption"><div id="heard"></div><div id="reply"></div></div>
  </section>
 
@@ -236,6 +261,12 @@ body{background:
  <section id="desk"><span class="lab">桌面</span><div class="empty" id="deskEmpty">桌上目前沒有東西</div><span class="zone" id="zoneL">左交付區</span><span class="zone" id="zoneR">右交付區</span></section>
 </main>
 <div id="items"></div>
+<form id="typed" autocomplete="off">
+ <span class="who" role="group" aria-label="誰在說話"><button type="button" data-u="U_A" title="員工A">A</button><button type="button" data-u="U_B" title="員工B">B</button></span>
+ <input id="typedText" maxlength="500" placeholder="打字跟 Jarvis 說，按 Enter 送出" aria-label="打字跟 Jarvis 說">
+ <button id="typedSend" type="submit">送出</button>
+</form>
+<div id="typedNote" role="status"></div>
 <div id="borrow"><span class="u" id="bReq"></span><span>想借</span><span class="mini" id="bIcon"></span><span id="bItem"></span><span class="arrow">→</span><span>詢問</span><span class="u" id="bOwn"></span><span class="ch" id="bCh"></span>
  <span class="dots" id="bDots"><i></i><i></i><i></i></span><span class="res ok">✅ 同意</span><span class="res no">❌ 不方便</span><span class="res ex">⌛ 沒有回覆</span></div>
 <script>
@@ -343,6 +374,24 @@ function renderState(st){
  $('prog').style.strokeDashoffset=String(534*(1-p));
 }
 
+/* ===================== may I talk now? ===================== */
+function talkSign(v){
+ if(!v||!v.active)return ['',''];
+ if(v.muted||v.phase==='muted')return ['off','麥克風關閉中'];
+ const p=v.phase||'',n=v.listen_seconds_left;
+ if(p==='listening'||p==='empty'||p==='awakened')return ['now','🎤 請說話，我在聽'+(n==null?'':`（${n} 秒）`)];
+ if(p==='recording')return ['rec','● 正在聽你說…'];
+ if(/^(speaking|notice|progress_speech|interruption_reply|barge_stop)/.test(p))return ['wait','等我說完，就換你說'];
+ if(/^(recognizing|transcript|processing|waiting_busy)$/.test(p))return ['wait','聽到了，處理中…'];
+ if(/^(waiting_wake|idle_timeout|noisy_wake_only|task_finished|wake_ready)$/.test(p))return ['off','待命中：先說「Jarvis」'];
+ return ['',''];
+}
+function renderTalk(){
+ const [cls,text]=online&&S?talkSign(S.voice):['',''],t=$('talkSign');
+ if(t.className!==cls)t.className=cls;
+ if(t.textContent!==text)t.textContent=text;
+}
+
 /* ===================== speaker & cards ===================== */
 const LISTENISH=new Set(['awakened','listening','recording','recognizing','transcript','processing','waiting_busy']);
 function speakerOf(s){
@@ -361,7 +410,7 @@ function renderCards(st){
   c.classList.toggle('speaking',spk===uid);
   c.classList.toggle('dim',!!spk&&spk!==uid);
   c.classList.toggle('away',away);
-  const tk=c.querySelector('.talk span'),tt=['listen','think'].includes(st)?'說話中':'對話中';if(tk.textContent!==tt)tk.textContent=tt;
+  const tk=c.querySelector('.talk span'),tt=st==='think'||st==='listen'&&(s.voice||{}).phase==='recording'?'說話中':'對話中';if(tk.textContent!==tt)tk.textContent=tt;
   const t=c.querySelector('.pres span'),txt=away?'不在':'在場';
   if(t.textContent!==txt)t.textContent=txt;
  }
@@ -484,15 +533,70 @@ function renderBorrow(){
  }
 }
 
+/* ===================== typed prompt ===================== */
+const SESSION_KEY='workbench-demo-session',CUE_STORE='jarvis-cue-state';   // shared with /cue: one conversation
+async function api(path,body){
+ const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ let j={};try{j=await r.json()}catch(_){ }
+ if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+ return j;
+}
+async function ensureSession(){
+ for(const known of [sid,localStorage.getItem(SESSION_KEY)||'']){
+  if(!known)continue;
+  try{await getJSON('/api/state?session_id='+encodeURIComponent(known));sid=known;return}catch(e){if(e.status!==404)throw e}
+ }
+ sid=(await api('/api/session',{user_id:''})).session_id;localStorage.setItem(SESSION_KEY,sid);
+}
+// Server rule: typed text is refused while the microphone listens. So: mute, send, unmute at once, which keeps
+// the spoken 「停」 working while the arm moves.
+const URGENT=/^(?:jarvis[，,、\s]*)?(?:停|暫停|等一下|stop|繼續|放棄)/i;
+const HEARING=new Set(['awakened','listening','recording','recognizing','transcript']);
+async function postTyped(text,speaker,speak){
+ const v=(S&&S.voice)||{},live=!!v.active&&!v.muted,urgent=URGENT.test(text);
+ if(!urgent&&S&&S.busy)throw new Error('Jarvis 還在處理上一句：等它說完再送');
+ if(!urgent&&live&&HEARING.has(v.phase))throw new Error('Jarvis 正在聽人說話：等它回答完再送');
+ await ensureSession();
+ const vs=(S&&S.voice_session_id)||sid;let muted=false;
+ try{
+  if(live){await api('/api/voice',{session_id:vs,action:'mute'});muted=true}
+  await api('/api/chat',{session_id:sid,text,think:false,speaker,location:'',speak});
+ }catch(e){throw /上一輪/.test(e.message)?new Error('Jarvis 還在處理上一句：等它說完再送'):e}
+ finally{if(muted)try{await api('/api/voice',{session_id:vs,action:'unmute'})}catch(_){typedNote('⚠ 麥克風沒有自動打開：在 /cue 按 V','bad')}}
+}
+let noteTimer=null;
+function typedNote(text){const n=$('typedNote');n.textContent=text;n.classList.add('show');clearTimeout(noteTimer);noteTimer=setTimeout(()=>n.classList.remove('show'),5000)}
+let typedAs=localStorage.getItem('jarvis-stage-speaker')==='U_B'?'U_B':'U_A';
+function paintWho(){for(const b of document.querySelectorAll('#typed .who button'))b.setAttribute('aria-pressed',String(b.dataset.u===typedAs))}
+paintWho();
+for(const b of document.querySelectorAll('#typed .who button'))b.onclick=()=>{typedAs=b.dataset.u;localStorage.setItem('jarvis-stage-speaker',typedAs);paintWho();$('typedText').focus()};
+let typedBusy=false;
+async function sendTyped(){
+ const box=$('typedText'),text=box.value.trim();
+ if(typedBusy)return;
+ if(!text){box.blur();return}
+ let speak=true;try{speak=JSON.parse(localStorage.getItem(CUE_STORE)||'{}').speak!==false}catch(_){ }   // S on /cue
+ typedBusy=true;$('typedSend').disabled=true;
+ try{await postTyped(text,typedAs,speak);if(box.value.trim()===text)box.value=''}
+ catch(e){typedNote(e.message+'（沒有送出，字還在）')}
+ typedBusy=false;$('typedSend').disabled=false;box.focus();
+}
+$('typed').addEventListener('submit',e=>{e.preventDefault();sendTyped()});
+// Enter that only picks a word in the Chinese input method must not send the sentence.
+$('typedText').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.isComposing||e.keyCode===229||e.repeat))e.preventDefault()});
+if(MOCK)$('typed').style.display='none';
+
 /* ===================== main render ===================== */
 function render(){
  const st=computeState(S);
- renderState(st);renderCards(st);renderCaption(st);
+ renderState(st);renderTalk();renderCards(st);renderCaption(st);
  if(online)renderItems(st,false);
  renderBorrow();
 }
 addEventListener('resize',()=>renderItems(curState,true));
 addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.target.closest&&e.target.closest('#typed'))return;   // typing, not a shortcut
+ if(e.key==='/'&&!MOCK){e.preventDefault();$('typedText').focus();return}
  if(e.key==='f'||e.key==='F'){if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen().catch(()=>{})}
 });
 </script>

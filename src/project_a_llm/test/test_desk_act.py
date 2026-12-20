@@ -364,8 +364,8 @@ def failed(code, task=None, database_location=None):
 @pytest.mark.parametrize("code,sentence,kind", [
     ("GRASP_FAILED", "我沒有夾到筆，它還在 A1，要我再試一次嗎？", "retry"),
     ("GRASP_MISSED", "我沒有夾到筆，它還在 A1，要我再試一次嗎？", "retry"),
-    ("OBJECT_NOT_FOUND", "A1 是空的，我找不到你的筆，要我找找看嗎？", "find"),
-    ("ITEM_NOT_IN_AREA", "A1 是空的，我找不到你的筆，要我找找看嗎？", "find"),
+    ("OBJECT_NOT_FOUND", "我在 A1 沒有看到你的筆，要我找找看嗎？", "find"),
+    ("ITEM_NOT_IN_AREA", "我在 A1 沒有看到你的筆，要我找找看嗎？", "find"),
     ("ITEM_LOST_IN_TRANSIT", "筆在搬運途中掉了，我不確定它現在在哪裡，要我找找看嗎？", "find"),
     ("WORKTOP_FULL", "桌面已經放不下了，筆還在 A1，我沒有動它。", None),
     ("GRASP_REFUSED", "筆太大或擺的方向夾不起來，我沒有動它。", None),
@@ -385,7 +385,7 @@ def test_someone_elses_item_and_success_are_never_misreported():
     task = dict(object_id="CT01", source_location="B1", target_location="Workbrench")
     said, _ = desk_act.failure_reply({}, failed("OBJECT_NOT_FOUND", task), {"CT01": "立可帶"}, {"CT01": "U_B"},
                                      "U_A", NAMES)
-    assert said == "B1 是空的，我找不到員工B的立可帶，要我找找看嗎？"
+    assert said == "我在 B1 沒有看到員工B的立可帶，要我找找看嗎？"
     ok = dict(execution="completed", receipts=[dict(execution="completed")])
     assert desk_act.failure_reply({}, ok, {}, {}, "U_A", NAMES) == (None, None)
     # main's rule: verified empty -> today's wording, non-empty -> camera-confirmed; neither adds a sentence

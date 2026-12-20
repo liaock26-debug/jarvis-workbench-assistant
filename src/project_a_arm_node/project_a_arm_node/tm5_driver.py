@@ -119,7 +119,10 @@ class Tm5Driver(ArmHardwareDriver):
         self._last_tcp_m = list(HOME_TCP_M)
         self._spots = {}  # object_id -> [location, spot_index] for desk / hand-over spots
         self._reserved = {}  # request_id -> (location, spot_index)
+        self._placed = {}  # object_id -> {"loc", "center_mm", "yaw_deg", "length_mm", "width_mm"} put there by this arm
+        self._rest = None  # {"joints_deg", "pose"}: where this driver last stopped the arm, up at transit height
         self._load_state()
+        self._looks = self._load_looks()  # object_id -> size / colour range learned when it was picked from its slot
         self.trace = []  # (t, kind, detail) for tests and arm_check printouts
         self._vision = None
         self._plevel = config["perception"]["level"]
@@ -257,6 +260,8 @@ class Tm5Driver(ArmHardwareDriver):
             image = tp.ros_image_to_rgb(frame)
             actual = self.current_pose_mmdeg() or pose
             dets, matrix = vis.detect(name, image, actual)
+            if self.gripper_closed():
+                dets = vis.without_held(dets, matrix, image.shape)
         except ValueError as err:
             self._safe_fail(ctx, "CAMERA_TIMEOUT", f"相機照片無法判讀：{err}", reason="BAD_PHOTO")
         except Exception as err:
@@ -334,6 +339,8 @@ class Tm5Driver(ArmHardwareDriver):
         """areas level: pick a free spot inside the target area (WORKTOP_FULL / AREA_FULL if none)."""
         vis = self.vision()
         rid = self._rid(ctx)
+        if target in MULTI_SPOT_LOCATIONS and not self.cfg["perception"]["check_target_full"]:
+            return self._plan_place_unseen(obj, target, ctx, det)
         if look is None or look.name != self.cfg["areas"][target]["look"]:
             look = self._look(target, ctx)
         size = self._item_size(obj, ctx, det)
@@ -347,6 +354,35 @@ class Tm5Driver(ArmHardwareDriver):
         self._plans[rid] = {"target": target, "object": obj, "pose": pose}
         self._report(ctx)["detections_used"]["place_spot"] = pose[:2] + [pose[5]]
         return pose
+
+    def _plan_place_unseen(self, obj, target, ctx, det=None):
+        """check_target_full = false: no trip to the target, no picture; keep clear of what this arm put there."""
+        ref, size = self._ref_pose(obj, target), self._item_size(obj, ctx, det)
+        pose = self.vision().place_pose_unseen(target, self._remembered(target, obj), size, ref)
+        if pose is None:
+            return None
+        pose[2] += self.cfg["place_release_offset_mm"]
+        self._check_target(pose, f"{target} 的放置點")
+        self._plans[self._rid(ctx)] = {"target": target, "object": obj, "pose": pose, "size": size}
+        rep = self._report(ctx)
+        if "target_free" not in rep["skipped"]:
+            rep["skipped"].append("target_free")
+        rep["detections_used"]["place_spot"] = pose[:2] + [pose[5]]
+        return pose
+
+    def _remembered(self, loc, skip=None):
+        """Items known to lie on a desk / hand-over area, in the shape of camera detections."""
+        from project_a_arm_node import tm5_perception as tp
+        with self._lock:
+            items = {o: dict(p) for o, p in self._placed.items() if p["loc"] == loc and o != skip}
+            for o, (where, idx) in self._spots.items():  # recorded there, not by a camera-level place
+                if where == loc and o != skip and o not in items:
+                    pose = self.cfg["locations"][loc]["poses"][idx]
+                    items[o] = {"center_mm": pose[:2], "yaw_deg": self.vision().closing_from_rz(pose[5]),
+                                "length_mm": 60.0, "width_mm": 20.0}
+        for p in items.values():  # yaw_deg is the closing direction, i.e. along the short side
+            p["polygon_mm"] = tp._rect(*p["center_mm"], p["yaw_deg"], p["width_mm"], p["length_mm"])
+        return list(items.values())
 
     def location_taught(self, loc):
         return loc in self.cfg["locations"]
@@ -375,7 +411,14 @@ class Tm5Driver(ArmHardwareDriver):
             for oid, (loc, idx) in (data.get("spots") or {}).items():
                 if loc in MULTI_SPOT_LOCATIONS and 0 <= int(idx) < self._n_spots(loc):
                     self._spots[oid] = [loc, int(idx)]
-        except (ValueError, TypeError, OSError) as err:
+            for oid, p in (data.get("placed") or {}).items():
+                if p["loc"] in MULTI_SPOT_LOCATIONS:
+                    self._placed[oid] = {"loc": p["loc"], "center_mm": [float(v) for v in p["center_mm"]],
+                                         **{k: float(p[k]) for k in ("yaw_deg", "length_mm", "width_mm")}}
+            rest = data.get("rest")
+            if rest and len(rest["joints_deg"]) == 6 and len(rest["pose"]) == 6:
+                self._rest = {k: [float(v) for v in rest[k]] for k in ("joints_deg", "pose")}
+        except (ValueError, TypeError, KeyError, AttributeError, OSError) as err:
             self._log(f"[TM5] ignoring unreadable state file {path}: {err}")
 
     def _save_state(self):
@@ -384,9 +427,182 @@ class Tm5Driver(ArmHardwareDriver):
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"spots": self._spots}, indent=1), encoding="utf-8")
+            text = json.dumps({"spots": self._spots, "placed": self._placed, "rest": self._rest}, indent=1)
+            part = path.with_name(path.name + ".part")
+            part.write_text(text, encoding="utf-8")
+            part.replace(path)  # never leaves half a file behind
         except OSError as err:
             self._log(f"[TM5] could not save state file {path}: {err}")
+
+    # ------------------------------------------------------------------ first motion after a restart (2026-12-20)
+    @staticmethod
+    def _joints_deg(msg):
+        joints = list(getattr(msg, "joint_pos", None) or [])
+        return [math.degrees(v) for v in joints] if len(joints) == 6 and all(map(math.isfinite, joints)) else None
+
+    def _note_rest(self, msg):
+        """Remember where the arm stands after a motion that ended up high; tasks may end there, not at home."""
+        pose, joints = self._pose_mmdeg(msg), self._joints_deg(msg)
+        if pose is None or joints is None or pose[2] < self.cfg["transit_z_mm"] - self.cfg["motion"]["pose_tolerance_mm"]:
+            return
+        with self._lock:
+            self._rest = {"joints_deg": [round(v, 3) for v in joints], "pose": [round(v, 2) for v in pose]}
+            self._save_state()
+
+    def _at_own_rest(self, msg):
+        """True when nobody moved the arm since this driver stopped it there: every joint is where it was left, it
+        is up at transit height and the fingers are open.  Then a restart changes nothing for the first motion."""
+        rest, joints = self._rest, self._joints_deg(msg)
+        return bool(rest and joints and all(abs(a - b) <= 0.5 for a, b in zip(joints, rest["joints_deg"]))
+                    and self._at_pose(msg, rest["pose"])
+                    and rest["pose"][2] >= self.cfg["transit_z_mm"] - self.cfg["motion"]["pose_tolerance_mm"]
+                    and inside_limits(rest["pose"], self.cfg["workspace_limits_mm"])
+                    and not self.gripper_closed())
+
+    # ------------------------------------------------------------------ which item is which (lab patch 2026-12-20)
+    def _looks_path(self):
+        path = self.cfg.get("_path")
+        return Path(path).parent / "vision" / "item_looks.json" if path else None
+
+    def _load_looks(self):
+        path = self._looks_path()
+        if path is None or not path.is_file():
+            return {}
+        try:
+            return {oid: {"length_mm": [float(v) for v in p["length_mm"]], "width_mm": [float(v) for v in p["width_mm"]],
+                          "rgb": [float(v) for v in p["rgb"]]}
+                    for oid, p in json.loads(path.read_text(encoding="utf-8"))["items"].items()}
+        except (ValueError, TypeError, KeyError, AttributeError, OSError) as err:
+            self._log(f"[TM5] ignoring unreadable item looks {path}: {err}")
+            return {}
+
+    @staticmethod
+    def _look_cost(look, det):
+        """0 = exactly like the item, about 1 = at the edge of plausible: size range and mean colour."""
+        def off(value, span, tolerance):
+            return max(span[0] - value, value - span[1], 0.0) / tolerance
+        colour = math.dist(look["rgb"], det["signature"][:3]) / 60.0
+        return math.sqrt(off(det["length_mm"], look["length_mm"], 25.0) ** 2
+                         + off(det["width_mm"], look["width_mm"], 5.0) ** 2 + (0.8 * colour) ** 2)
+
+    def _learn_look(self, obj, source, det):
+        """Remember what an item looks like; only from its storage slot, where nothing else is expected."""
+        path = self._looks_path()
+        if not det or source not in STORAGE_SLOTS or path is None or not det.get("signature"):
+            return
+        with self._lock:
+            old = self._looks.get(obj)
+            if old and self._look_cost(old, det) > 1.0:
+                return  # something else lay there: keep what is known
+            size = {k: [float(min(old[k][0], det[k])), float(max(old[k][1], det[k]))] if old else [float(det[k])] * 2
+                    for k in ("length_mm", "width_mm")}
+            rgb = [float(v) for v in det["signature"][:3]]
+            if old:
+                rgb = [round(0.8 * a + 0.2 * b, 1) for a, b in zip(old["rgb"], rgb)]
+            self._looks[obj] = dict(size, rgb=rgb)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"items": self._looks}, indent=1), encoding="utf-8")
+            except OSError as err:
+                self._log(f"[TM5] could not save item looks {path}: {err}")
+
+    def _identify(self, dets, loc, skip=(), wanted=()):
+        """{object_id: detection} for items without an appearance hint: by learned size and colour, helped by the
+        place where this arm put them.  Two items that look equally likely are left out rather than guessed.
+        `wanted` limits the answer to these items and those put here by this arm; the others still count as rivals."""
+        with self._lock:
+            looks = {o: p for o, p in self._looks.items() if o not in skip}
+            placed = {o: p for o, p in self._placed.items() if p["loc"] == loc}
+        cost = {}
+        for oid, look in looks.items():
+            for i, d in enumerate(dets):
+                c = self._look_cost(look, d)
+                if oid in placed and math.dist(placed[oid]["center_mm"], d["center_mm"]) < 40.0:
+                    c -= 0.2
+                cost[(oid, i)] = c
+        out, used = {}, set()
+        for c, oid, i in sorted((c, oid, i) for (oid, i), c in cost.items()):
+            if c > 1.2 or oid in out or i in used or (wanted and oid not in wanted and oid not in placed):
+                continue
+            rivals = [v for (o, j), v in cost.items() if j == i and o != oid and o not in out]
+            if rivals and min(rivals) - c < 0.15:
+                used.add(i)
+                continue
+            out[oid] = dets[i]
+            used.add(i)
+        return out
+
+    def _by_hint_position(self, dets, loc, hints):
+        """{object_id: detection} for items registered from a photo: the arm has never seen them, Jarvis only sends
+        where they lay.  What the arm knows itself (look, own placement) wins; a contested detection is skipped."""
+        with self._lock:
+            known = set(self._looks) | {o for o, p in self._placed.items() if p["loc"] == loc}
+        near = {}
+        for oid, hint in hints.items():
+            if oid in known or not isinstance(hint, dict) or not hint.get("xy_mm") or hint.get("signature"):
+                continue
+            gaps = sorted((math.dist(hint["xy_mm"], d["center_mm"]), i) for i, d in enumerate(dets))
+            if gaps and gaps[0][0] <= 40.0:
+                near[oid] = gaps[0][1]
+        taken = list(near.values())
+        return {oid: dets[i] for oid, i in near.items() if taken.count(i) == 1}
+
+    def _looks_like_another(self, obj, det):
+        """The known item this clearly is instead of `obj`, or None.  Only a positive match with another item counts:
+        an item that is partly seen, or whose look was never learned, is not refused."""
+        with self._lock:
+            looks = dict(self._looks)
+        if obj not in looks or not det.get("signature"):
+            return None
+        own = self._look_cost(looks[obj], det)
+        cost, other = min(((self._look_cost(p, det), o) for o, p in looks.items() if o != obj), default=(None, None))
+        return other if other and cost <= 1.0 and own > 1.2 and own - cost >= 0.3 else None
+
+    def slot_occupied(self, location, ctx, object_id=None):
+        """Is there no room left for the item in this storage slot?  A camera look at level "areas"; None when the
+        driver cannot tell.  Same view and free-spot test as the place itself, so a neighbour's item that reaches
+        into the slot counts too."""
+        if self._plevel != "areas" or location not in STORAGE_SLOTS or location not in self.cfg["areas"]:
+            return None
+        vis = self.vision()
+        try:
+            vis.require_ready([location])
+        except Exception as err:
+            self._log(f"[TM5] cannot look whether {location} is free: {err}")
+            return None
+        look = self._look(location, ctx, f"看{location}有沒有空位")
+        known = self._looks.get(object_id)
+        size = [known["length_mm"][1], known["width_mm"][1]] if known else [60.0, 20.0]
+        ref = self._ref_pose(object_id, location)
+        return vis.place_pose(location, look.detections, size, ref, prefer_xy=ref[:2]) is None
+
+    def _unclear(self, detections, loc):
+        """Something wide reaches into this area without belonging to any area: not empty, only not separable."""
+        from project_a_arm_node import tm5_perception as tp
+        areas = self.cfg["areas"]
+        look = areas[loc]["look"]
+        return any(min(d["length_mm"], d["width_mm"]) > 12.0 and d.get("polygon_mm")
+                   and tp.polygons_overlap(d["polygon_mm"], areas[loc]["polygon"])
+                   and not any(a["look"] == look and tp.in_polygon(d["center_mm"], a["polygon"]) for a in areas.values())
+                   for d in detections)
+
+    def _find_on_desk(self, obj, dets, loc, hint):
+        """(detection, why not) of one item on a desk / hand-over area where other items may lie beside it."""
+        known = self._identify(dets, loc, wanted=(obj,))
+        if obj in known:
+            return known[obj], None
+        left = [d for d in dets if not any(d is k for k in known.values())]
+        found = self._by_hint_position(left, loc, {obj: hint}).get(obj)
+        own = self._placed.get(obj)
+        if own and own["loc"] == loc and left:
+            best = min(left, key=lambda d: math.dist(d["center_mm"], own["center_mm"]))
+            if math.dist(best["center_mm"], own["center_mm"]) <= 40.0:
+                found = best  # this arm put it there (perhaps only a part of it stands out from the paper)
+        if found is not None:
+            return found, None
+        if not dets:
+            return None, "這個區域裡什麼都沒看到"
+        return None, f"看到 {len(dets)} 樣東西，但都不像 {obj}"
 
     def sync_world_from_inventory(self, rows):
         """Learn which items already sit on the desk / hand-over spots (DB is authoritative)."""
@@ -395,6 +611,7 @@ class Tm5Driver(ArmHardwareDriver):
             for oid in list(self._spots):
                 if located.get(oid) != self._spots[oid][0]:
                     del self._spots[oid]
+            self._placed = {o: p for o, p in self._placed.items() if located.get(o) == p["loc"]}
             for oid, loc in sorted(located.items()):
                 if loc in MULTI_SPOT_LOCATIONS and oid not in self._spots:
                     idx = self._free_spot(loc)
@@ -545,9 +762,10 @@ class Tm5Driver(ArmHardwareDriver):
                 msg = self._wait_still(1.5)
             except ArmDriverError as err:
                 raise ArmDriverError("ROBOT_NOT_READY", f"手臂還沒準備好：{err}") from err
-            if msg is None or not self._at_pose(msg, self.cfg["home"]):
+            if msg is None or not (self._at_pose(msg, self.cfg["home"]) or self._at_own_rest(msg)):
                 raise ArmDriverError(
-                    "NOT_AT_HOME", "第一個動作前手臂必須靜止在教好的待命點（home）：請操作員先把手臂移回 home"
+                    "NOT_AT_HOME", "重新啟動後的第一個動作前，手臂必須停在待命點（home），或停在它自己上次停下的地方："
+                                   "請操作員先把手臂移回 home（bash lab.sh arm goto home）"
                 )
             self._need_home_check = False
 
@@ -652,6 +870,7 @@ class Tm5Driver(ArmHardwareDriver):
                 # the window must start after the command was sent, so a still-before-moving arm
                 # that happens to be near the target cannot be mistaken for "arrived"
                 if self._still() and self._at_pose(msg, pose) and time.monotonic() - sent_at >= mot["settle_sec"]:
+                    self._note_rest(msg)
                     return
                 if active > mot["move_timeout_sec"]:
                     raise ArmDriverError(
@@ -850,10 +1069,21 @@ class Tm5Driver(ArmHardwareDriver):
                                     reason="APPEARANCE_MISMATCH", area=source)
         else:
             ref = self._ref_pose(obj, source)
-            det, why = vis.choose(dets, hint.get("signature"), ref[:2])
+            if source in MULTI_SPOT_LOCATIONS and not hint.get("signature") and (
+                    obj in self._looks or obj in self._placed or hint.get("xy_mm")):
+                det, why = self._find_on_desk(obj, dets, source, hint)  # others may lie here: take the right one
+            else:
+                det, why = vis.choose(dets, hint.get("signature"), ref[:2])
+            if det is None and not dets and self._unclear(look.detections, source):
+                self._safe_fail(ctx, "OBJECT_NOT_FOUND", f"{source}那裡看得到東西，但和旁邊連在一起分不清楚，沒有去夾 {obj}",
+                                reason="AREA_UNCLEAR", area=source)
             if det is None:
                 self._safe_fail(ctx, "OBJECT_NOT_FOUND", f"{source}區域裡找不到 {obj}：{why}",
                                 reason="ITEM_NOT_IN_AREA", area=source)
+            other = self._looks_like_another(obj, det) if source in STORAGE_SLOTS and not hint.get("signature") else None
+            if other:
+                self._safe_fail(ctx, "WRONG_OBJECT_IN_SLOT", f"{source}裡的東西看起來是 {other}，不是 {obj}，沒有去夾",
+                                reason="APPEARANCE_MISMATCH", area=source, looks_like=other)
             from project_a_arm_node.tm5_look import GraspRefused
             try:
                 pose = vis.grasp_pose(det, source, ref, [d for d in look.detections if d is not det])
@@ -921,6 +1151,7 @@ class Tm5Driver(ArmHardwareDriver):
                 sig = (carry.get("det") or {}).get("signature")
                 still = vis.present(vis.area_dets(look.detections, source), ref_xy, sig)
                 if still is None:
+                    self._learn_look(obj, source, carry.get("det"))
                     rep["verified"].append("grasp" if sensor is None else "grasp+sensor")
                     return None
                 why = "夾取後相機看到物品還在原位"
@@ -967,6 +1198,8 @@ class Tm5Driver(ArmHardwareDriver):
         with self._lock:
             if self._spots.get(object_id, [None])[0] == source_location:
                 del self._spots[object_id]
+                self._save_state()
+            if self._placed.pop(object_id, None):
                 self._save_state()
         self._picked_from[object_id] = (source_location, list(pose))
 
@@ -1031,6 +1264,12 @@ class Tm5Driver(ArmHardwareDriver):
             with self._lock:  # areas level: no taught spot bookkeeping, the camera finds it next time
                 self._reserved.pop(rid, None)
                 self._spots.pop(object_id, None)
+                plan = self._plans[rid]
+                if plan.get("size"):  # unseen place: remember it, so the next item goes beside it
+                    self._placed[object_id] = {
+                        "loc": target_location, "center_mm": plan["pose"][:2],
+                        "yaw_deg": self.vision().closing_from_rz(plan["pose"][5]),
+                        "length_mm": max(plan["size"]), "width_mm": min(plan["size"])}
                 self._save_state()
             return
         with self._lock:
@@ -1146,9 +1385,36 @@ class Tm5Driver(ArmHardwareDriver):
                 continue
             recognized.append(oid)
             used.add(i)
-        # items without a signature: fall back to the spot memory, confirmed by something seen near the spot
+        # items without a signature: learned size and colour
+        left = [i for i in range(len(dets)) if i not in used]
+        asked = (getattr(ctx, "request", None) or {}).get("object_ids") or ()
+        for oid, d in self._identify([dets[i] for i in left], location, sigs, asked).items():
+            recognized.append(oid)
+            used.update(i for i in left if dets[i] is d)
+        # items this arm put here without knowing their look, then items registered from a photo (position only)
         with self._lock:
-            remembered = [(o, idx) for o, (loc, idx) in self._spots.items() if loc == location and o not in sigs]
+            mine = {o: {"xy_mm": p["center_mm"]} for o, p in self._placed.items()
+                    if p["loc"] == location and o not in recognized and o not in sigs}
+        for given, own in ((mine, True), (hints, False)):
+            left = [i for i in range(len(dets)) if i not in used]
+            rows = [dets[i] for i in left]
+            if own:
+                found = {}
+                for o, h in mine.items():
+                    best = min(rows, key=lambda d: math.dist(d["center_mm"], h["xy_mm"]), default=None)
+                    if best is not None and math.dist(best["center_mm"], h["xy_mm"]) <= 40.0 \
+                            and not any(best is f for f in found.values()):
+                        found[o] = best
+            else:
+                found = self._by_hint_position(rows, location, given)
+            for oid, d in found.items():
+                if oid not in recognized:
+                    recognized.append(oid)
+                    used.update(i for i in left if dets[i] is d)
+        # then the spot memory, confirmed by something seen near the spot
+        with self._lock:
+            remembered = [(o, idx) for o, (loc, idx) in self._spots.items()
+                          if loc == location and o not in sigs and o not in recognized]
         for oid, idx in remembered:
             xy = self.cfg["locations"][location]["poses"][idx][:2]
             for i, d in enumerate(dets):

@@ -818,6 +818,12 @@ def foreground(img, reference=None, ignore=None, px_mm=1.2):
         gain = np.ones(3, np.float32)
         for c in range(3):
             r = float(np.median(reference[:, :, c][bg]))
+            if r < 12.0:
+                # bench clipped to black (0/0 says nothing about exposure): compare the lit pixels instead
+                lit = (reference[:, :, c] > 40.0) & (reference[:, :, c] < 235.0)
+                if lit.mean() >= 0.01:
+                    gain[c] = np.clip(float(np.median(img[:, :, c][lit] / reference[:, :, c][lit])), 0.4, 2.5)
+                continue
             gain[c] = np.clip(float(np.median(img[:, :, c][bg])) / max(r, 1.0), 0.4, 2.5)
         dy, dx = estimate_shift(img, reference)              # look-pose repeatability: re-align first
         ref = _shifted(reference, dy, dx) * gain

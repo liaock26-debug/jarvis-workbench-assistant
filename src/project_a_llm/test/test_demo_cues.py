@@ -456,3 +456,11 @@ def test_twin_scatter_endpoint_and_cut_switch(server, tmp_path, monkeypatch):
     assert call(server.base, "/api/cues?set=showcase_offline")[1]["title"] == "sc-off"
     page = (Path(demo_cues.__file__).parent / "cue.html").read_text(encoding="utf-8")
     assert "/api/demo/twin-scatter" in page and "cutBadge" in page and "showcase" in page
+
+
+@pytest.mark.parametrize("name", ["cue.html", "stage.html"])
+def test_pages_have_a_typed_prompt_row(name):
+    page = (Path(demo_cues.__file__).parent / name).read_text(encoding="utf-8")
+    assert 'id="typedText"' in page and 'data-u="U_A"' in page and 'data-u="U_B"' in page
+    assert "isComposing" in page and "keyCode===229" in page   # Enter in the Chinese input method never sends
+    assert page.index("action:'mute'});muted=true") < page.index("if(muted)try{await api('/api/voice'")  # mic comes back

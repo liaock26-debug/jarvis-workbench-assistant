@@ -179,6 +179,29 @@ class ArmExecutor:
                 return oid
         return None
 
+    def _note_location_locked(self, obj, location):
+        """The arm put or saw the item there; another item recorded in that slot cannot be there any more."""
+        if location in STORAGE_SLOTS:
+            for oid, meta in self.inventory_catalog.items():
+                if oid != obj and self.known_locations.get(oid, meta.get("location")) == location:
+                    self.known_locations[oid] = meta["location"] = "UNKNOWN"
+        self.known_locations[obj] = location
+        if obj in self.inventory_catalog:
+            self.inventory_catalog[obj]["location"] = location
+
+    def _slot_taken(self, slot, obj, ctx, ignore_on_worktop=()):
+        """The item in the way at `slot`, or None when the arm may put `obj` there.
+
+        The camera decides. The records only say whether a look is worth its time, and decide alone when the
+        driver cannot see (level "off"/"verify"): putting something down blindly on another item is not safe.
+        """
+        with self.lock:
+            occupant = self._slot_occupant_locked(slot, exclude_obj=obj, ignore_on_worktop=ignore_on_worktop)
+        if occupant is None:
+            return None  # the place itself still looks for a free spot
+        look = getattr(self.driver, "slot_occupied", None)
+        return None if callable(look) and look(slot, ctx, object_id=obj) is False else occupant
+
     def _choose_safe_return_location_locked(self, obj_id, source_location=None):
         meta = self.inventory_catalog.get(obj_id) or {}
         home_loc = meta.get("home_location")
@@ -574,7 +597,7 @@ class ArmExecutor:
         with self.lock:
             if self.active_ctx is not ctx:
                 raise ArmInterrupted("SUPERSEDED")
-            self.known_locations[obj] = source
+            self._note_location_locked(obj, source)
             self._emit(
                 "object_found",
                 rid,
@@ -655,8 +678,7 @@ class ArmExecutor:
         with self.lock:
             if self.active_ctx is not ctx:
                 raise ArmInterrupted("SUPERSEDED")
-            if obj in self.inventory_catalog:
-                self.inventory_catalog[obj]["location"] = target
+            self._note_location_locked(obj, target)
             self._emit(
                 "place_completed",
                 rid,
@@ -674,6 +696,7 @@ class ArmExecutor:
         req = ctx.request
         rid = req["request_id"]
         requested_ids = req.get("object_ids")
+        area = req.get("source_location") or WORKTOP  # the desk, or a hand-over area with named items
         stored_objects = []
         skipped_objects = []
         recognized = []
@@ -683,7 +706,7 @@ class ArmExecutor:
             ctx.check()
             with self.lock:
                 known_ids = list(self.inventory_catalog.keys())
-            scan = self.driver.scan_workspace(WORKTOP, known_ids, ctx)
+            scan = self.driver.scan_workspace(area, known_ids, ctx)
             recognized = [str(x) for x in (scan.get("recognized_objects") or [])]
             unknowns = list(scan.get("unknown_objects") or [])
             evidence = scan.get("evidence")
@@ -693,13 +716,13 @@ class ArmExecutor:
                 if self.active_ctx is not ctx:
                     return
                 for oid in recognized:
-                    self.known_locations[oid] = WORKTOP
+                    self.known_locations[oid] = area
                     if oid in self.inventory_catalog:
-                        self.inventory_catalog[oid]["location"] = WORKTOP
+                        self.inventory_catalog[oid]["location"] = area
                 self._emit(
                     "workspace_scanned",
                     rid,
-                    location=WORKTOP,
+                    location=area,
                     is_empty=is_empty,
                     recognized_objects=list(recognized),
                     unknown_objects=copy.deepcopy(unknowns),
@@ -714,58 +737,53 @@ class ArmExecutor:
                     if oid in rec_set:
                         candidates.append(oid)
                     else:
-                        skipped_objects.append({"object_id": oid, "reason": "NOT_ON_WORKTOP"})
+                        skipped_objects.append({"object_id": oid, "reason": "NOT_ON_WORKTOP", "area": area})
             else:
                 candidates = list(recognized)
 
-            # Plan valid home slots dynamically from synced SQLite catalog
+            # Plan home slots from the synced catalog; whether a slot is really taken, the camera says.
             plan_pairs = []
-            with self.lock:
-                remaining_on_worktop = set(recognized)
-                for oid in candidates:
-                    meta = self.inventory_catalog.get(oid) or {}
-                    home_loc = meta.get("home_location")
-                    if not home_loc or home_loc not in STORAGE_SLOTS:
-                        skipped_objects.append({
-                            "object_id": oid,
-                            "home_location": home_loc,
-                            "reason": "NO_HOME_LOCATION",
-                        })
-                        continue
-                    taught = getattr(self.driver, "location_taught", None)
-                    if callable(taught) and not taught(home_loc):
-                        # real arm with a partially taught site: never pick up what cannot be put away
-                        skipped_objects.append({
-                            "object_id": oid,
-                            "home_location": home_loc,
-                            "reason": "LOCATION_NOT_TAUGHT",
-                        })
-                        continue
-                    occupant = self._slot_occupant_locked(
-                        home_loc,
-                        exclude_obj=oid,
-                        ignore_on_worktop=remaining_on_worktop,
-                    )
-                    if occupant is not None or any(dst == home_loc for _, dst in plan_pairs):
-                        skipped_objects.append({
-                            "object_id": oid,
-                            "home_location": home_loc,
-                            "reason": "HOME_OCCUPIED",
-                            "occupied_by": occupant,
-                        })
-                        continue
-                    plan_pairs.append((oid, home_loc))
+            for oid in candidates:
+                with self.lock:
+                    home_loc = (self.inventory_catalog.get(oid) or {}).get("home_location")
+                if not home_loc or home_loc not in STORAGE_SLOTS:
+                    skipped_objects.append({
+                        "object_id": oid,
+                        "home_location": home_loc,
+                        "reason": "NO_HOME_LOCATION",
+                    })
+                    continue
+                taught = getattr(self.driver, "location_taught", None)
+                if callable(taught) and not taught(home_loc):
+                    # real arm with a partially taught site: never pick up what cannot be put away
+                    skipped_objects.append({
+                        "object_id": oid,
+                        "home_location": home_loc,
+                        "reason": "LOCATION_NOT_TAUGHT",
+                    })
+                    continue
+                planned = any(dst == home_loc for _, dst in plan_pairs)
+                occupant = None if planned else self._slot_taken(home_loc, oid, ctx, ignore_on_worktop=recognized)
+                if planned or occupant is not None:
+                    skipped_objects.append({
+                        "object_id": oid,
+                        "home_location": home_loc,
+                        "reason": "HOME_OCCUPIED",
+                        "occupied_by": occupant,
+                    })
+                    continue
+                plan_pairs.append((oid, home_loc))
 
             total_steps = 1 + len(plan_pairs) * 11 + (1 if plan_pairs else 0)
             step_cursor = 1
             for oid, home_loc in plan_pairs:
-                self._execute_pick_sequence(ctx, rid, oid, WORKTOP, step_cursor, total_steps)
+                self._execute_pick_sequence(ctx, rid, oid, area, step_cursor, total_steps)
                 step_cursor += 6
                 self._execute_place_sequence(ctx, rid, oid, home_loc, step_cursor, total_steps)
                 step_cursor += 5
                 stored_objects.append({
                     "object_id": oid,
-                    "source_location": WORKTOP,
+                    "source_location": area,
                     "target_location": home_loc,
                 })
 
@@ -774,7 +792,7 @@ class ArmExecutor:
                 self.driver.home(ctx)
 
             store_result = {
-                "location": WORKTOP,
+                "location": area,
                 "is_empty": is_empty,
                 "recognized_objects": list(recognized),
                 "stored_objects": stored_objects,
@@ -797,7 +815,7 @@ class ArmExecutor:
         except ArmInterrupted as interrupted:
             if interrupted.reason == "ABORTED":
                 store_partial = {
-                    "location": WORKTOP,
+                    "location": area,
                     "recognized_objects": list(recognized),
                     "stored_objects": stored_objects,
                     "skipped_objects": skipped_objects,
@@ -820,6 +838,14 @@ class ArmExecutor:
         target = req.get("target_location")
         total = len(phases)
         try:
+            level = getattr(self.driver, "perception_level", None)
+            if target in STORAGE_SLOTS and not (callable(level) and level() == "areas"):
+                # at level "areas" the driver itself looks for a free spot before it picks anything up
+                occupant = self._slot_taken(target, obj, ctx)
+                if occupant is not None:
+                    raise ArmDriverError("WORKTOP_FULL", f"{target} already holds {occupant}", reason="AREA_FULL",
+                                         area=target, object_id=obj, occupied_by=occupant, arm_safe=True,
+                                         **({"holding": obj} if cmd == "place" else {}))
             if cmd == "pick":
                 self._execute_pick_sequence(ctx, rid, obj, source, 0, total)
             elif cmd == "place":
@@ -948,7 +974,9 @@ class ArmExecutor:
             details = getattr(drv_err, "details", None) or {}
             obj = (self.active.get("object_id") if self.active else None) or details.get("object_id")
             safe = bool(details.get("arm_safe")) and drv_err.code in SAFE_DRIVER_CODES
-            if drv_err.code == "OBJECT_NOT_FOUND" and obj and self.held_object != obj:
+            looked = (self.active or {}).get("source_location") or details.get("area")
+            if drv_err.code == "OBJECT_NOT_FOUND" and obj and self.held_object != obj and (
+                    looked is None or self.known_locations.get(obj, looked) == looked):
                 self.known_locations[obj] = "UNKNOWN"
                 if obj in self.inventory_catalog:
                     self.inventory_catalog[obj]["location"] = "UNKNOWN"

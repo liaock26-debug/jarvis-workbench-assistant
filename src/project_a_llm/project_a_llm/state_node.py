@@ -6,7 +6,6 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 import time
-import uuid
 
 import rclpy
 from rclpy.node import Node
@@ -14,7 +13,10 @@ from rclpy.qos import DurabilityPolicy, QoSProfile
 from std_msgs.msg import String
 from workbench_interfaces.srv import Inventory
 
-from project_a_llm.inventory import execute, initialize, rows
+from project_a_llm.inventory import execute, initialize, rows, settle
+
+CARRIES = ("pick", "grab", "place", "restore", "tidy")  # these wait for a running arm task; corrections do not
+WRITES = (*CARRIES, "move", "set_home", "register", "observe", "remove", "set_owner")
 
 
 class StateNode(Node):
@@ -31,13 +33,13 @@ class StateNode(Node):
         self.arm_tracking = self.declare_parameter("arm_tracking", False).value
         self.tracker = None
         self.arm_seen, self.arm_boot = time.monotonic(), None
+        self.idle_hold = None  # (held object, since when) while the arm reports IDLE
         if self.arm_tracking:
             if self.simulate_motion:
                 raise ValueError('arm_tracking 與 simulate_motion 不可同時開啟')
             from project_a_llm.arm_tracking import ArmTracking
             self.tracker = ArmTracking(self.db)
             self.arm_result = self.create_publisher(String, '/project_a/workbench/arm_result', 100)
-            self.arm_control = self.create_publisher(String, '/project_a/arm/v1/control', 10)
             self.create_subscription(String, '/project_a/arm/v1/event', self.track_arm, 100)
             self.create_subscription(String, '/project_a/arm/v1/state', self.arm_heartbeat,
                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
@@ -55,6 +57,18 @@ class StateNode(Node):
         if self.arm_boot and self.arm_boot != data['boot_id']:
             self.abandon_arm('ARM_RESTARTED')
         self.arm_seen, self.arm_boot = time.monotonic(), data['boot_id']
+        self.follow_gripper(data)
+
+    def follow_gripper(self, data):
+        """What an idle arm holds (or not) for 2 s replaces the record of the gripper."""
+        if data.get('state') != 'IDLE' or data.get('active_request_id') or self.tracker.busy():
+            self.idle_hold = None
+            return
+        held = data.get('held_object') or None
+        if self.idle_hold is None or self.idle_hold[0] != held:
+            self.idle_hold = (held, time.monotonic())
+        elif time.monotonic() - self.idle_hold[1] >= 2 and self.tracker.reconcile_gripper(held):
+            self.refresh(force=True)
 
     def abandon_arm(self, reason):
         for receipt in self.tracker.abandon(reason):
@@ -71,10 +85,6 @@ class StateNode(Node):
             if receipt:
                 self.refresh(force=True)
                 self.arm_result.publish(String(data=json.dumps(receipt, ensure_ascii=False)))
-                if receipt['execution'] == 'tracking_error' and receipt.get('milestone') != 'task_completed':
-                    self.arm_control.publish(String(data=json.dumps(dict(schema_version='1.0',
-                        request_id=str(uuid.uuid4()), command='cancel', sent_at=time.time(),
-                        target_request_id=receipt['request_id']))))
         except (ValueError, KeyError, TypeError, sqlite3.Error) as error:
             self.get_logger().error('Arm tracking: ' + str(error))
 
@@ -92,22 +102,18 @@ class StateNode(Node):
     def handle_request(self, req, res):
         try:
             command = {key: getattr(req, key) for key in ("action", "item", "location", "person")}
-            if self.tracker and self.tracker.busy() and req.action in ('pick', 'grab', 'place', 'restore', 'tidy', 'move', 'set_home'):
-                raise ValueError('手臂正在執行，請等待完成回報；目前僅可查詢。')
+            if self.tracker and self.tracker.busy() and req.action in CARRIES:
+                raise ValueError('手臂正在執行，請等待完成回報；目前可以查詢或更正紀錄。')
             with self.db:
                 data = execute(self.db, command, req.text, req.user_id)
                 if self.tracker and 'tasks' in data:
                     data['arm_backend'] = 'v1_sim'
                 if self.simulate_motion and "tasks" in data:
                     for task in data["tasks"]:
-                        changed = self.db.execute(
-                            "UPDATE objects SET location=? WHERE object_id=? AND location=?",
-                            (task["target_location"], task["object_id"], task["source_location"]))
-                        if changed.rowcount != 1:
-                            raise ValueError("物品來源位置已變更，請重試。")
+                        settle(self.db, task["object_id"], task["target_location"])
                     data["simulated"] = True
-            if req.action in ("move", "set_home", "register", "observe") or (data.get("simulated") and data["tasks"]):
-                self.refresh(force=True)
+            if req.action in WRITES:
+                self.refresh(force=True)  # also before a carry: the arm needs a slot assigned just now
             res.result_json = json.dumps(data, ensure_ascii=False)
             res.ok = True
         except (ValueError, sqlite3.Error) as error:

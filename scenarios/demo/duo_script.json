@@ -1,0 +1,425 @@
+{
+  "name": "demo_duo_script",
+  "description": "Jarvis-Duo 雙人工作台 23 步（Jarvis-Duo.pdf）：換位、借用、拒絕、遠端同意、改預設位置、交付區回收。遠端回覆用 mock，不發 Discord",
+  "requires_llm": true,
+  "steps": [
+    {
+      "say": "我有哪些物品？",
+      "speaker": "U_A",
+      "location": "A",
+      "expect": {
+        "reply": "(?=.*筆)(?=.*橡皮擦)",
+        "reply_not": "立可帶|筆芯盒",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "我有哪些物品？",
+      "speaker": "U_B",
+      "location": "B",
+      "expect": {
+        "reply": "(?=.*立可帶)(?=.*筆芯盒)",
+        "reply_not": "橡皮擦",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "等一下我要用筆簽名。先幫我查一下，我的筆在哪裡？",
+      "speaker": "U_A",
+      "location": "A",
+      "expect": {
+        "reply": "A1",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "等一下我要用立可帶改數量。我的立可帶在哪裡？",
+      "speaker": "U_B",
+      "location": "B",
+      "expect": {
+        "reply": "B1",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "我剛才說要用什麼？",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "筆.*簽",
+        "reply_not": "立可帶",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "我剛才說要用什麼？",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "立可帶.*(改|修)",
+        "reply_not": "簽名",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "把它拿給我。",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "筆",
+        "reply_not": "立可帶",
+        "events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "P01": {
+            "location": "Place_R"
+          },
+          "CT01": {
+            "location": "B1"
+          }
+        },
+        "arm_objects": {
+          "P01": "Place_R"
+        }
+      }
+    },
+    {
+      "say": "把它拿給我。",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "立可帶",
+        "events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "P01": {
+            "location": "Place_R"
+          },
+          "CT01": {
+            "location": "Place_L"
+          }
+        },
+        "arm_objects": {
+          "CT01": "Place_L"
+        }
+      }
+    },
+    {
+      "say": "把筆芯盒拿到桌面。",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "員工B.*可以嗎",
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "voice"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "LEAD01": {
+            "location": "B2"
+          }
+        },
+        "coordinator": [
+          {
+            "requester": "U_A",
+            "object_ids": [
+              "LEAD01"
+            ],
+            "state": "pending"
+          }
+        ]
+      }
+    },
+    {
+      "say": "先不要。",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "(不|先).*借",
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "LEAD01": {
+            "location": "B2"
+          }
+        },
+        "coordinator": [
+          {
+            "requester": "U_A",
+            "object_ids": [
+              "LEAD01"
+            ],
+            "state": "denied"
+          }
+        ]
+      }
+    },
+    {
+      "say": "我先離開一下。",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "events": [
+          {
+            "kind": "presence",
+            "user_id": "U_B",
+            "away": true
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "我想跟員工B借筆芯盒，幫我拿到桌面。",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "訊息|Discord",
+        "events": [
+          {
+            "kind": "permission_denied",
+            "asked_via": "mock"
+          }
+        ],
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "LEAD01": {
+            "location": "B2"
+          }
+        },
+        "coordinator": [
+          {
+            "requester": "U_A",
+            "object_ids": [
+              "LEAD01"
+            ],
+            "state": "pending"
+          },
+          {
+            "requester": "U_A",
+            "object_ids": [
+              "LEAD01"
+            ],
+            "state": "denied"
+          }
+        ]
+      }
+    },
+    {
+      "coordinator_reply": "approve",
+      "match": {
+        "object_ids": [
+          "LEAD01"
+        ]
+      },
+      "wait": {
+        "event": {
+          "kind": "announcement",
+          "text": "re:拿好了"
+        },
+        "timeout": 90
+      },
+      "expect": {
+        "objects": {
+          "LEAD01": {
+            "location": "Workbrench"
+          }
+        },
+        "arm_objects": {
+          "LEAD01": "Workbrench"
+        }
+      }
+    },
+    {
+      "say": "把筆芯盒的預設位置改為 B3。",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "物主|擁有者",
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "LEAD01": {
+            "location": "Workbrench",
+            "home_location": "B2"
+          }
+        }
+      }
+    },
+    {
+      "say": "我回來了。",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "歡迎|回來",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "把筆芯盒的預設位置改為 B3。",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "(?=.*B3)(?=.*桌面)",
+        "reply_not": "Workbrench",
+        "no_events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "LEAD01": {
+            "location": "Workbrench",
+            "home_location": "B3"
+          }
+        }
+      }
+    },
+    {
+      "say": "筆芯盒現在在哪裡？預設放在哪裡？",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "(?=.*桌面)(?=.*B3)",
+        "reply_not": "B2",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "把筆芯盒放回原位。",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "B3",
+        "events": [
+          "arm_dispatch"
+        ],
+        "no_events": [
+          "permission_denied"
+        ],
+        "objects": {
+          "LEAD01": {
+            "location": "B3",
+            "owner": "U_B"
+          }
+        },
+        "arm_objects": {
+          "LEAD01": "B3"
+        }
+      }
+    },
+    {
+      "say": "我的筆芯盒現在在哪裡？",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "B3",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "幫我把我的東西收好。",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "(?=.*筆)(?=.*A1)",
+        "events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "P01": {
+            "location": "A1"
+          },
+          "CT01": {
+            "location": "Place_L"
+          },
+          "E01": {
+            "location": "A4"
+          }
+        },
+        "arm_objects": {
+          "P01": "A1",
+          "CT01": "Place_L"
+        }
+      }
+    },
+    {
+      "say": "幫我把我的東西收好。",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "(?=.*立可帶)(?=.*B1)",
+        "events": [
+          "arm_dispatch"
+        ],
+        "objects": {
+          "CT01": {
+            "location": "B1"
+          },
+          "LEAD01": {
+            "location": "B3"
+          },
+          "P01": {
+            "location": "A1"
+          }
+        },
+        "arm_objects": {
+          "CT01": "B1"
+        }
+      }
+    },
+    {
+      "say": "我的東西都收好了嗎？",
+      "speaker": "U_A",
+      "location": "B",
+      "expect": {
+        "reply": "(?=.*A1)(?=.*A4)",
+        "reply_not": "立可帶|筆芯盒",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    },
+    {
+      "say": "我的東西都收好了嗎？",
+      "speaker": "U_B",
+      "location": "A",
+      "expect": {
+        "reply": "(?=.*B1)(?=.*B3)",
+        "reply_not": "橡皮擦|A1",
+        "no_events": [
+          "arm_dispatch"
+        ]
+      }
+    }
+  ]
+}

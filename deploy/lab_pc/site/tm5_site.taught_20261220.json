@@ -1,0 +1,526 @@
+{
+ "_comment": "Lab-PC site config for demo day. Only home is filled (teammate's classroom value, UNVERIFIED). Teach the rest on site: arm_teach floor, home, A1, A4, B1, B4, Workbrench (x2), Place_L, Place_R; A2/A3/B2/B3 are interpolated.",
+ "schema": "project_a_tm5_config/1",
+ "operator_verified": true,
+ "robot_ip": "192.168.0.103",
+ "_robot_ip_note": "From the teammate's config; confirm with the TA / the pendant.",
+ "driver": {
+  "interface": "send_script",
+  "service_timeout_sec": 5.0,
+  "feedback_stale_sec": 2.0
+ },
+ "frame": "robot_base",
+ "units": "mm_deg",
+ "workspace_limits_mm": {
+  "x": [
+   -100,
+   800
+  ],
+  "y": [
+   -800,
+   800
+  ],
+  "z": [
+   110,
+   450
+  ]
+ },
+ "_workspace_note": "z min is the table floor: `arm_teach floor` (gripper tip touching the table) sets it to that height + 3 mm.",
+ "transit_z_mm": 288,
+ "approach_height_mm": 80,
+ "grasp_z_offset_mm": 0,
+ "place_release_offset_mm": 3,
+ "home": [
+  460.6,
+  319.7,
+  448.9,
+  178.04,
+  -1.77,
+  124.55
+ ],
+ "photo_pose": [
+  230,
+  230,
+  400,
+  -180,
+  0,
+  135
+ ],
+ "_photo_pose_note": "Camera pose used in hw3_team16 (TA: 'do not change'); re-teach if the desk is elsewhere.",
+ "locations": {
+  "A1": {
+   "pose": [
+    402.7,
+    499.3,
+    113.0,
+    -179.17,
+    -0.61,
+    142.76
+   ]
+  },
+  "A4": {
+   "pose": [
+    428.1,
+    384.3,
+    113.0,
+    -179.31,
+    -0.56,
+    132.26
+   ]
+  },
+  "B1": {
+   "pose": [
+    172.5,
+    756.9,
+    113.0,
+    -178.49,
+    -0.78,
+    170.76
+   ]
+  },
+  "B4": {
+   "pose": [
+    197.1,
+    635.9,
+    113.0,
+    179.78,
+    -0.36,
+    164.85
+   ]
+  },
+  "Workbrench": {
+   "spots": [
+    [
+     709.1,
+     141.1,
+     113.0,
+     178.74,
+     -0.15,
+     104.18
+    ],
+    [
+     770.1,
+     190.5,
+     113.0,
+     -180.0,
+     1.44,
+     107.96
+    ]
+   ]
+  },
+  "Place_R": {
+   "spots": [
+    [
+     381.5,
+     28.9,
+     113.0,
+     -179.09,
+     2.94,
+     89.36
+    ]
+   ]
+  },
+  "Place_L": {
+   "spots": [
+    [
+     -33.1,
+     476.9,
+     113.0,
+     179.29,
+     1.08,
+     -177.96
+    ]
+   ]
+  },
+  "A2": {
+   "pose": [
+    483.0,
+    418.2,
+    113.0,
+    -179.24,
+    -0.59,
+    137.51
+   ]
+  },
+  "A3": {
+   "pose": [
+    350.6,
+    458.0,
+    113.0,
+    -179.24,
+    -0.59,
+    137.51
+   ]
+  },
+  "B2": {
+   "pose": [
+    244.6,
+    683.3,
+    113.0,
+    -179.36,
+    -0.57,
+    167.81
+   ]
+  },
+  "B3": {
+   "pose": [
+    110.7,
+    723.8,
+    113.0,
+    -179.36,
+    -0.57,
+    167.81
+   ]
+  }
+ },
+ "interpolate": [],
+ "items": {},
+ "gripper": {
+  "_note": "User confirmed 2026-12-19: same gripper as hw3_team16 (end-effector DO0, 1 = close, via /set_io module 1 pin 0). Grasp sensor (EE DI2) unverified -> use_grasp_sensor stays false.",
+  "module": "end_effector",
+  "pin": 0,
+  "close_state": 1,
+  "close_wait_sec": 1.0,
+  "open_wait_sec": 1.0,
+  "check_output_feedback": false,
+  "use_grasp_sensor": false,
+  "grasp_sensor": {
+   "module": "end_effector",
+   "pin": 2,
+   "active": 1
+  }
+ },
+ "motion": {
+  "first_run": false,
+  "first_run_ptp_percent": 5,
+  "ptp_speed_percent": 10
+ },
+ "photo": {
+  "enabled": false,
+  "method": "vision_job",
+  "vision_job": "job1",
+  "inbox_url": null
+ },
+ "state_file": "~/.project_a_tm5_state.json",
+ "perception": {
+  "_note": "Camera checks. off = taught points only (default; demo works without any of this). verify = look before/after pick and after place. areas = find the item anywhere in its area and place at a free spot. Set up with start.sh vision-* steps, switch with start.sh perception <level>.",
+  "level": "areas",
+  "after_pick_only": false,
+  "looks": {
+   "main": {
+    "pose": "photo",
+    "calibration": "vision/main_calibration.json",
+    "reference_image": "vision/main_reference.png"
+   },
+   "view_A": {
+    "pose": [
+     348.7,
+     379.8,
+     400,
+     -180,
+     0,
+     135
+    ],
+    "calibration": "vision/main_calibration.json",
+    "reference_image": "vision/view_A_reference.png"
+   },
+   "view_B": {
+    "pose": [
+     118.1,
+     634.4,
+     400,
+     -180,
+     0,
+     135
+    ],
+    "calibration": "vision/main_calibration.json",
+    "reference_image": "vision/view_B_reference.png"
+   },
+   "view_W": {
+    "pose": [
+     672.9,
+     103.8,
+     400,
+     -180,
+     0,
+     135
+    ],
+    "calibration": "vision/main_calibration.json",
+    "reference_image": "vision/view_W_reference.png"
+   },
+   "view_L": {
+    "pose": [
+     -97.0,
+     414.9,
+     400,
+     -180,
+     0,
+     135
+    ],
+    "calibration": "vision/main_calibration.json",
+    "reference_image": "vision/view_L_reference.png"
+   },
+   "view_R": {
+    "pose": [
+     314.8,
+     -33.1,
+     400,
+     -180,
+     0,
+     135
+    ],
+    "calibration": "vision/main_calibration.json",
+    "reference_image": "vision/view_R_reference.png"
+   }
+  },
+  "default_look": "main",
+  "save_dir": "vision/shots",
+  "grasp": {
+   "yaw_offset_deg": 0.5,
+   "max_width_mm": 30.0,
+   "neighbour_clearance_mm": 0.0
+  },
+  "check_target_full": false
+ },
+ "areas": {
+  "A1": {
+   "look": "view_A",
+   "polygon": [
+    [
+     383.5,
+     568.8
+    ],
+    [
+     463.2,
+     485.8
+    ],
+    [
+     416.3,
+     441.5
+    ],
+    [
+     337.3,
+     524.7
+    ]
+   ]
+  },
+  "A2": {
+   "look": "view_A",
+   "polygon": [
+    [
+     467.3,
+     481.5
+    ],
+    [
+     545.7,
+     399.2
+    ],
+    [
+     498.5,
+     354.8
+    ],
+    [
+     420.4,
+     437.1
+    ]
+   ]
+  },
+  "A3": {
+   "look": "view_A",
+   "polygon": [
+    [
+     333.0,
+     520.6
+    ],
+    [
+     411.9,
+     437.3
+    ],
+    [
+     368.1,
+     395.9
+    ],
+    [
+     289.2,
+     478.3
+    ]
+   ]
+  },
+  "A4": {
+   "look": "view_A",
+   "polygon": [
+    [
+     416.1,
+     433.0
+    ],
+    [
+     494.1,
+     350.7
+    ],
+    [
+     450.1,
+     309.1
+    ],
+    [
+     372.2,
+     391.5
+    ]
+   ]
+  },
+  "B1": {
+   "look": "view_B",
+   "polygon": [
+    [
+     105.6,
+     799.0
+    ],
+    [
+     179.5,
+     799.0
+    ],
+    [
+     224.8,
+     751.1
+    ],
+    [
+     177.4,
+     706.7
+    ],
+    [
+     97.0,
+     790.8
+    ]
+   ]
+  },
+  "B2": {
+   "look": "view_B",
+   "polygon": [
+    [
+     229.0,
+     746.7
+    ],
+    [
+     307.6,
+     664.2
+    ],
+    [
+     260.1,
+     620.1
+    ],
+    [
+     181.5,
+     702.4
+    ]
+   ]
+  },
+  "B3": {
+   "look": "view_B",
+   "polygon": [
+    [
+     92.7,
+     786.7
+    ],
+    [
+     173.0,
+     702.6
+    ],
+    [
+     128.9,
+     661.4
+    ],
+    [
+     48.4,
+     744.4
+    ]
+   ]
+  },
+  "B4": {
+   "look": "view_B",
+   "polygon": [
+    [
+     177.1,
+     698.3
+    ],
+    [
+     255.7,
+     616.0
+    ],
+    [
+     212.0,
+     574.0
+    ],
+    [
+     133.0,
+     657.1
+    ]
+   ]
+  },
+  "Workbrench": {
+   "look": "view_W",
+   "polygon": [
+    [
+     708.3,
+     286.9
+    ],
+    [
+     792.4,
+     200.1
+    ],
+    [
+     682.2,
+     93.4
+    ],
+    [
+     597.9,
+     178.0
+    ]
+   ]
+  },
+  "Place_L": {
+   "look": "view_L",
+   "polygon": [
+    [
+     -99.0,
+     578.1
+    ],
+    [
+     -74.9,
+     602.9
+    ],
+    [
+     85.8,
+     444.2
+    ],
+    [
+     1.0,
+     358.4
+    ],
+    [
+     -99.0,
+     455.7
+    ]
+   ]
+  },
+  "Place_R": {
+   "look": "view_R",
+   "polygon": [
+    [
+     339.8,
+     154.3
+    ],
+    [
+     498.4,
+     -0.7
+    ],
+    [
+     414.8,
+     -85.8
+    ],
+    [
+     256.9,
+     69.3
+    ]
+   ]
+  }
+ }
+}

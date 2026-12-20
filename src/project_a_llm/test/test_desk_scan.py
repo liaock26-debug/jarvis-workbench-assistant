@@ -77,11 +77,15 @@ def test_slot_reserved_as_someone_elses_home_is_not_free():
     assert register(db, "剪刀")["home_location"] == "A2"
 
 
-def test_ungraspable_or_unknown_graspability_gets_no_slot():
+def test_only_a_known_ungraspable_item_gets_no_slot():
     db = fresh_db()
-    assert register(db, "大箱子", graspable=False)["home_location"] is None
-    result = register(db, "盒子", graspable=None)
-    assert result["home_location"] is None and result["graspable"] is None and not result["zone_full"]
+    refused = register(db, "大箱子", graspable=False)
+    assert refused["home_location"] is None and not refused["zone_full"]
+    result = register(db, "盒子", graspable=None)  # Gemini-only registration: nobody measured the width
+    assert result["home_location"] == "A2" and result["graspable"] is None and not result["zone_full"]
+    assert register(db, "尺", graspable=None)["home_location"] == "A3"
+    full = register(db, "膠帶", graspable=None)
+    assert full["home_location"] is None and full["zone_full"]
 
 
 @pytest.mark.parametrize("actor", ["", "UNKNOWN", "U_Z"])
@@ -329,12 +333,19 @@ def test_flow_unknown_speaker_and_unavailable_camera_register_nothing():
     assert set(objects(db)) == {"P01", "E01", "CT01", "LEAD01"}
 
 
-def test_flow_without_calibration_registers_without_slots_and_says_so():
+def test_flow_without_calibration_still_assigns_slots():
     db = fresh_db()
     receipt, _ = scan_with(db, FakeVision(SCENE[1:]), calibration=False)
     rows = objects(db)
-    assert rows["N01"]["home_location"] is None and rows["N02"]["home_location"] is None
-    assert "相機還沒校正" in receipt["say"]
+    assert (rows["N01"]["home_location"], rows["N02"]["home_location"]) == ("A2", "A3")
+    assert "A2" in receipt["say"] and "A3" in receipt["say"] and "校正" not in receipt["say"]
+
+
+def test_flow_without_calibration_says_when_the_zone_is_full():
+    db = fresh_db()
+    scene = [det(name, center=(100 + 200 * i, 400), size=(60, 40)) for i, name in enumerate(["夾子", "尺", "膠帶"])]
+    receipt, _ = scan_with(db, FakeVision(scene), calibration=False)
+    assert "你的收納格滿了，膠帶先留在桌上" in receipt["say"] and "校正" not in receipt["say"]
 
 
 def test_flow_more_new_items_than_free_slots():
@@ -614,3 +625,171 @@ def test_failure_paths_keep_raw_reason_only_in_event_fields():
     # a grasp reason with English or units never reaches speech
     assert not re.search(r"[A-Za-z_]", scan.plain_reason("width 90 mm exceeds gripper"))
     assert not re.search(r"[A-Za-z_]", scan.plain_reason("物體太寬 width_mm=90"))
+
+
+def arm_site(tmp_path, **view):
+    """A site file like the lab's: calibrated at one pose, the desk seen from another."""
+    (tmp_path / "cal.json").write_text(json.dumps(dict(
+        matrix=[[0.1, 0, 100.0], [0, -0.1, 300.0], [0, 0, 1.0]], image_size=[2000, 1000],
+        pose=[200.0, 250.0, 400.0, 180.0, 0.0, 135.0])))
+    look = dict(dict(pose=[600.0, 100.0, 400.0, -180, 0, 135.0], calibration="cal.json"), **view)
+    path = tmp_path / "site.json"
+    path.write_text(json.dumps(dict(perception=dict(looks=dict(view_W=look)),
+                                    areas=dict(Workbrench=dict(look="view_W")))))
+    return str(path)
+
+
+def test_arm_view_calibration_follows_the_camera(tmp_path):
+    from project_a_llm import vision
+    calib = scan.arm_view_calibration(vision, site_path=arm_site(tmp_path))
+    assert calib.to_table(1000, 500) == (600.0, 100.0)  # the picture centre is under the new pose
+    assert calib.to_table(1100, 500) == (610.0, 100.0)
+    assert calib.contains(*calib.to_table(50, 950))
+    turned = scan.arm_view_calibration(vision, site_path=arm_site(tmp_path, pose=[600, 100, 400, -180, 0, 225]))
+    assert turned.to_table(1100, 500) == (600.0, 110.0)  # tool turned +90 degrees
+    assert scan.arm_view_calibration(vision, site_path=arm_site(tmp_path, pose=[600, 100, 300, -180, 0, 135])) is None
+    assert scan.arm_view_calibration(vision, site_path=str(tmp_path / "missing.json")) is None
+
+
+def test_real_arm_registers_position_and_slot_but_never_judges_the_width(tmp_path):
+    from project_a_llm import desk_act, vision
+    db, saved = fresh_db(), []
+
+    class Eyes(FakeVision):
+        Calibration, grasp_plan = vision.Calibration, staticmethod(vision.grasp_plan)
+
+    eyes = Eyes([det("剪刀", center=(1000, 500), size=(900, 30))])
+
+    def keep(name, payload):
+        saved.append(json.loads(payload))
+        with db:
+            return execute(db, dict(action="register", item=name, location="", person=""), payload, "U_A")
+    receipt = desk_act.desk_scan_turn(
+        "U_A", lambda *a, **k: None,
+        take_photo=lambda: (dict(image=b"x", mime="image/png", source="arm_look"), "arm_look", ""),
+        lookup_known=lambda: [], lookup_signed=lambda: [], register=keep, observe=lambda p: {}, vision=eyes,
+        calibration=scan.arm_view_calibration(vision, site_path=arm_site(tmp_path)), owner_names=NAMES, gemini_only=True)
+    assert saved[0]["xy_mm"] == [600.0, 100.0] and saved[0]["yaw_deg"] is not None
+    assert saved[0]["width_mm"] is None and saved[0]["graspable"] is None
+    assert objects(db)["N01"]["home_location"] == "A2" and "A2" in receipt["say"]
+
+
+def test_a_second_look_refreshes_the_position_of_registered_items_only(tmp_path):
+    from project_a_llm import desk_act, vision
+    db = fresh_db()
+    register(db, "剪刀", graspable=None, xy_mm=[590.0, 90.0])
+    with db:
+        db.execute("UPDATE objects SET location='Workbrench' WHERE object_id='P01'")
+
+    class Eyes(FakeVision):
+        Calibration, grasp_plan = vision.Calibration, staticmethod(vision.grasp_plan)
+
+    def ask(action, payload=""):
+        with db:
+            return execute(db, dict(action=action, item="", location="", person=""), payload, "U_A")
+    before = {oid: row["location"] for oid, row in objects(db).items()}
+    desk_act.desk_scan_turn(
+        "U_A", lambda *a, **k: None,
+        take_photo=lambda: (dict(image=b"x", mime="image/png", source="arm_look"), "arm_look", ""),
+        lookup_known=lambda: list(objects(db).values()), lookup_signed=lambda: ask("vision_hints")["objects"],
+        register=lambda *a: pytest.fail("nothing new to register"), observe=lambda p: ask("observe", p),
+        vision=Eyes([det("剪刀", match="N01", center=(1200, 500)), det("筆", match="P01", center=(300, 300)),
+                     det("立可帶", match="CT01", center=(900, 800))]),
+        calibration=scan.arm_view_calibration(vision, site_path=arm_site(tmp_path)), owner_names=NAMES, gemini_only=True)
+    hints = {row["object_id"]: row["xy_mm"] for row in ask("vision_hints")["objects"]}
+    assert hints == {"N01": [620.0, 100.0]}
+    assert {oid: row["location"] for oid, row in objects(db).items()} == before
+
+
+def test_tidy_sends_the_position_of_a_new_item_to_the_arm():
+    db = fresh_db()
+    register(db, "剪刀", graspable=None, xy_mm=[711.8, 144.8], yaw_deg=-77.0)
+    with db:
+        out = execute(db, dict(action="tidy", item="", location="", person="@me"), "我 tidy @me", "U_A")
+    request = out["store_request"]
+    assert "N01" in request["object_ids"] and request["hints"]["N01"]["xy_mm"] == [711.8, 144.8]
+    assert {t["object_id"]: t["target_location"] for t in out["tasks"]}["N01"] == "A2"
+    validate_message(dict(schema_version="1.0", request_id="r1", sent_at=time.time(), **request))
+
+
+def tidy_receipt(stored, skipped):
+    tasks = [dict(object_id="N01", source_location="Workbrench", target_location="A2"),
+             dict(object_id="P01", source_location="Workbrench", target_location="A1")]
+    return dict(execution="completed", tasks=tasks, labels=dict(N01="剪刀", P01="筆"),
+                store_request=dict(command="store", object_ids=["N01", "P01", "E01"]),
+                store_result=dict(stored_objects=[dict(object_id=o) for o in stored],
+                                  skipped_objects=[dict(object_id=o, reason=r) for o, r in skipped]))
+
+
+def test_tidy_reply_only_claims_what_the_arm_stored():
+    say = lambda *a: template_reply(dict(action="tidy"), tidy_receipt(*a))  # noqa: E731
+    assert say(["N01", "P01"], []) == "桌面整理好了，剪刀放回 A2、筆放回 A1。"
+    assert say(["P01"], [("N01", "NOT_ON_WORKTOP")]) == "我收好了一部分，筆放回 A1。我在桌上沒有認出剪刀，所以沒有收。"
+    nothing = say([], [("N01", "NOT_ON_WORKTOP"), ("P01", "NOT_ON_WORKTOP")])
+    assert nothing == "我在桌上沒有認出剪刀和筆，所以沒有收。"
+    assert say(["N01"], [("P01", "HOME_OCCUPIED")]).endswith("筆的收納格裡已經有東西，我先留在桌上。")
+    old = {k: v for k, v in tidy_receipt([], []).items() if k != "store_result"}  # no report: as before
+    assert template_reply(dict(action="tidy"), old).startswith("桌面整理好了")
+
+
+def test_a_lost_item_seen_again_is_back_on_the_desk_with_its_new_position(tmp_path):
+    from project_a_llm import desk_act, vision
+    db = fresh_db()
+    register(db, "麥克筆", graspable=None, xy_mm=[500.0, 90.0])
+    register(db, "剪刀", graspable=None, xy_mm=[590.0, 90.0])
+    with db:
+        db.execute("UPDATE objects SET location='UNKNOWN' WHERE object_id='N01'")  # a tidy missed it
+        db.execute("UPDATE objects SET location='A3' WHERE object_id='N02'")       # recorded in its slot
+
+    class Eyes(FakeVision):
+        Calibration, grasp_plan = vision.Calibration, staticmethod(vision.grasp_plan)
+
+    def ask(action, payload=""):
+        with db:
+            return execute(db, dict(action=action, item="", location="", person=""), payload, "U_A")
+    receipt = desk_act.desk_scan_turn(
+        "U_A", lambda *a, **k: None,
+        take_photo=lambda: (dict(image=b"x", mime="image/png", source="arm_look"), "arm_look", ""),
+        lookup_known=lambda: list(objects(db).values()), lookup_signed=lambda: ask("vision_hints")["objects"],
+        register=lambda *a: pytest.fail("nothing new to register"), observe=lambda p: ask("observe", p),
+        vision=Eyes([det("麥克筆", match="N01", center=(1200, 500)), det("剪刀", match="N02", center=(800, 500))]),
+        calibration=scan.arm_view_calibration(vision, site_path=arm_site(tmp_path)), owner_names=NAMES, gemini_only=True)
+    rows = objects(db)
+    assert rows["N01"]["location"] == "Workbrench" and rows["N02"]["location"] == "A3"
+    assert {r["object_id"]: r["xy_mm"] for r in ask("vision_hints")["objects"]}["N01"] == [620.0, 100.0]
+    assert "剪刀不在桌上" in receipt["say"] and "麥克筆不在桌上" not in receipt["say"]
+
+
+def test_the_speaker_can_name_the_new_object_gemini_took_for_another_item(tmp_path):
+    from project_a_llm import desk_act, vision
+
+    class Eyes(FakeVision):
+        Calibration, grasp_plan = vision.Calibration, staticmethod(vision.grasp_plan)
+
+    def look(found, given):
+        db = fresh_db()
+
+        def ask(action, payload="", item=""):
+            with db:
+                return execute(db, dict(action=action, item=item, location="", person=""), payload, "U_B")
+        receipt = desk_act.desk_scan_turn(
+            "U_B", lambda *a, **k: None,
+            take_photo=lambda: (dict(image=b"x", mime="image/png", source="arm_look"), "arm_look", ""),
+            lookup_known=lambda: list(objects(db).values()), lookup_signed=lambda: ask("vision_hints")["objects"],
+            register=lambda name, payload: ask("register", payload, name), observe=lambda p: ask("observe", p),
+            vision=Eyes(found), calibration=scan.arm_view_calibration(vision, site_path=arm_site(tmp_path)),
+            owner_names=NAMES, given_name=given, gemini_only=True)
+        return receipt, objects(db)
+    cube = det("橡皮擦", "藍色", match="E01", center=(900, 500))
+    receipt, rows = look([cube], "藍色方塊")  # E01 lies in A4: the cube on the desk is something else
+    assert rows["N01"]["name"] == "藍色方塊" and rows["N01"]["owner"] == "U_B" and rows["N01"]["home_location"] == "B3"
+    assert rows["E01"]["location"] == "A4" and "B3" in receipt["say"]
+    assert "N01" not in look([cube], "")[1]                                   # no name given: as before
+    assert "N01" not in look([cube], "橡皮擦")[1]                              # the name of a registered item
+    two = look([cube, det("剪刀", center=(300, 300))], "藍色方塊")[1]           # which one? keep Gemini's names
+    assert [r["name"] for oid, r in two.items() if oid.startswith("N")] == ["剪刀"]
+
+
+@pytest.mark.parametrize("phrase,name", [("看一下桌上有什麼，那是藍色方塊", "藍色方塊"), ("看一下桌上，這是鑰匙圈", "鑰匙圈")])
+def test_naming_phrases(phrase, name):
+    assert scan.desk_scan_request(phrase) == (True, name)
