@@ -3,11 +3,12 @@
 #
 #   bash ~/team16/start_demo.sh          全部啟動：麥克風、Jarvis、聲紋、手臂驅動、相機、手臂節點、展示頁面
 #   bash ~/team16/start_demo.sh --sim    只用 3D 手臂（不碰真實手臂）
+#   bash ~/team16/start_demo.sh --align  （選用）先用手臂鏡頭把 5 張紙推回正確位置，再照常啟動
 #   bash ~/team16/start_demo.sh status   看每一項有沒有在跑（只讀）
 #   bash ~/team16/start_demo.sh stop     鎖定手臂並全部關閉
 #   bash ~/team16/start_demo.sh logs     看紀錄（Ctrl+C 離開，不影響展示）
 #
-# 唯一會停下來問人的地方：手臂移回待命點、手臂解鎖。沒有按 Enter 就不會動手臂。
+# 唯一會停下來問人的地方：手臂移回待命點、手臂解鎖（加 --align 時還有紙張定位）。沒有按 Enter 就不會動手臂。
 # (no "set -u": the ROS setup scripts reference unset variables)
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,6 +17,7 @@ VOICE="$HOME/jarvis_voiceprint"
 SITE="$HOME/project_a_arm/tm5_site.json"
 RUN="${JARVIS_DEMO_RUN:-$HOME/.local/state/jarvis_demo}"   # pid files and logs
 TOKEN_FILE="$HOME/.config/jarvis_lab/arm_token"
+ALIGN_TOOL="$HOME/project_a_arm/paper_align.sh"   # --align: paper sheets back where the empty-bench photos saw them
 ADMIN="http://127.0.0.1:${PROJECT_A_ADMIN_PORT:-8765}"
 CHAT="http://127.0.0.1:${PROJECT_A_CHAT_PORT:-8767}"
 ARM="http://127.0.0.1:${ARM_PORT:-8769}"
@@ -126,6 +128,45 @@ check_arm() {  # read-only check; every [FAIL] line counts
   lab arm check >"$RUN/arm_check.log" 2>&1 </dev/null && ! grep -q '\[FAIL\]' "$RUN/arm_check.log"
 }
 home_gap() { sed -n 's/.*離 home \([0-9]*\) mm.*/\1/p' "$RUN/arm_check.log" | tail -1; }
+go_home() {  # after check_arm; returns 1 = use the 3D arm instead
+  local gap
+  gap="$(home_gap)"
+  while [ "${gap:-0}" -gt "${HOME_TOLERANCE_MM:-3}" ]; do
+    echo; echo "  手臂離待命點 ${gap} mm。不先移回去，展示的第一個動作會被拒絕。"
+    echo "  下面的程式會再問一次：【按 Enter 手臂就會慢慢移動】。請先清空手臂周圍，手放在急停上。"
+    lab arm goto home
+    check_arm; gap="$(home_gap)"
+    [ "${gap:-0}" -le "${HOME_TOLERANCE_MM:-3}" ] && { good "手臂在待命點"; break; }
+    ask "手臂還不在待命點。按 Enter 再移一次；輸入 3 再按 Enter＝改用 3D 手臂"
+    [ "$REPLY" = 3 ] && { note "手臂不在待命點"; return 1; }
+  done
+  return 0
+}
+release_node() {  # --align while the arm node runs: the setup tools need the TM driver to themselves
+  node_ready || running "$NODE_P" >/dev/null || return 0
+  if node_ready && ! arm_still; then note "手臂正在動或夾著東西，這次不做紙張定位"; ALIGN=0; return 0; fi
+  ask "手臂節點正在跑。對紙要先關掉它（這段時間 Jarvis 改用 3D 手臂），對完會重開、再請你解鎖一次。按 Enter 繼續；輸入 3 再按 Enter＝不對紙"
+  [ "$REPLY" = 3 ] && { note "這次沒有做紙張定位"; ALIGN=0; return 0; }
+  use_sim
+  if stop_program "$NODE_P"; then good "手臂節點已關，Jarvis 暫時用 3D 手臂"
+  else bad "手臂節點關不掉，這次不做紙張定位"; ALIGN=0; fi
+}
+align_paper() {  # optional (--align): the arm camera looks at the 5 sheets, people push them into place
+  local rc
+  step 4+ "紙張定位（選用）：手臂鏡頭看 5 張紙，人推紙對準"
+  [ -f "$ALIGN_TOOL" ] || { note "找不到紙張定位工具 $ALIGN_TOOL，跳過"; return 0; }
+  [ -t 0 ] || { note "沒有鍵盤可以確認，跳過紙張定位"; return 0; }
+  running "$CAMERA_P" >/dev/null || { note "相機程式沒有在跑，跳過紙張定位"; return 0; }
+  echo "  等一下會開一個網頁：照網頁推紙，每張變綠色就貼膠帶，做完按「全部完成，回待命點」。"
+  bash "$ALIGN_TOOL"; rc=$?
+  case $rc in
+    0) good "紙張定位完成：5 張紙都對準了" ;;
+    3) note "這次跳過紙張定位" ;;
+    4) note "紙張定位做完，但有紙沒對準：那幾區的格子可能找不到東西（看 ~/project_a_arm/logs/paper_align.log）" ;;
+    *) note "紙張定位沒有做完（代碼 $rc）：沒對準的那幾區，手臂可能找不到東西" ;;
+  esac
+  return 0
+}
 start_arm() {  # returns 1 = use the 3D arm instead
   local ip gap
   step 4 "真實手臂：驅動、相機、檢查"
@@ -158,16 +199,11 @@ start_arm() {  # returns 1 = use the 3D arm instead
     stop_program "$DRIVER_P"   # a fresh driver connects at once; an old one may keep retrying
   done
 
-  gap="$(home_gap)"
-  while [ "${gap:-0}" -gt "${HOME_TOLERANCE_MM:-3}" ]; do
-    echo; echo "  手臂離待命點 ${gap} mm。不先移回去，展示的第一個動作會被拒絕。"
-    echo "  下面的程式會再問一次：【按 Enter 手臂就會慢慢移動】。請先清空手臂周圍，手放在急停上。"
-    lab arm goto home
-    check_arm; gap="$(home_gap)"
-    [ "${gap:-0}" -le "${HOME_TOLERANCE_MM:-3}" ] && { good "手臂在待命點"; break; }
-    ask "手臂還不在待命點。按 Enter 再移一次；輸入 3 再按 Enter＝改用 3D 手臂"
-    [ "$REPLY" = 3 ] && { note "手臂不在待命點"; return 1; }
-  done
+  go_home || return 1
+  if [ "$ALIGN" = 1 ]; then
+    align_paper
+    check_arm; go_home || return 1   # the tool ends at home; after Ctrl+C the arm may stand elsewhere
+  fi
 
   step 5 "手臂節點（啟動後是鎖住的，不會動）"
   spawn arm_node bash "$LAB/lab.sh" arm node
@@ -206,7 +242,8 @@ start_all() {
   start_sound
   start_jarvis || { finish_notes; return 1; }
   start_voiceprint
-  if [ "$sim" = 1 ]; then arm_text="3D 手臂"; use_sim
+  [ "$sim" != 1 ] && [ "$ALIGN" = 1 ] && release_node
+  if [ "$sim" = 1 ]; then arm_text="3D 手臂"; use_sim; [ "$ALIGN" = 1 ] && note "--sim 不碰真實手臂，所以沒有做紙張定位"
   elif start_arm && unlock_arm; then arm_text="真實手臂"
   else arm_text="3D 手臂"; use_sim; fi
   step 7 "打開展示頁面"
@@ -250,13 +287,14 @@ stop_all() {
 }
 
 CHAT_PAGE="${CHAT/127.0.0.1/localhost}"
-WINDOW=0; SIM=0; VERB=start
+WINDOW=0; SIM=0; ALIGN=0; VERB=start
 for a in "$@"; do
   case "$a" in
     --window) WINDOW=1 ;;          # started from the desktop icon: keep the window open at the end
     --sim) SIM=1 ;;
+    --align|align) ALIGN=1 ;;
     start|stop|status|logs) VERB="$a" ;;
-    *) sed -n '2,10p' "${BASH_SOURCE[0]}"; exit 64 ;;
+    *) sed -n '2,11p' "${BASH_SOURCE[0]}"; exit 64 ;;
   esac
 done
 

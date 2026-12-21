@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Jarvis 啟動＋紙張定位
+Comment=先用手臂鏡頭把 5 張紙推回正確位置，再照常啟動全部（需要時才用）
+Exec=gnome-terminal --title="Jarvis 啟動＋紙張定位" --geometry=110x45 -- bash /home/robot/team16/start_demo.sh --align --window
+Icon=zoom-fit-best
+Terminal=false
+Categories=Utility;
