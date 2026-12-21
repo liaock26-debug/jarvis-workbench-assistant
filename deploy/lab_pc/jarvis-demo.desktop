@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Jarvis 一鍵啟動
+Comment=啟動麥克風、Jarvis、聲紋、相機、手臂與展示頁面
+Exec=gnome-terminal --title="Jarvis 一鍵啟動" --geometry=110x45 -- bash /home/robot/team16/start_demo.sh --window
+Icon=media-playback-start
+Terminal=false
+Categories=Utility;
