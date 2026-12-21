@@ -20,7 +20,7 @@ body{background:
 #grid{position:fixed;inset:0;pointer-events:none;opacity:.35;
  background-image:linear-gradient(var(--line-dim) 1px,transparent 1px),linear-gradient(90deg,var(--line-dim) 1px,transparent 1px);
  background-size:6vh 6vh;mask-image:radial-gradient(ellipse at 50% 45%,#000 20%,transparent 75%)}
-#stage{position:fixed;inset:0;display:grid;grid-template-columns:25vw 1fr 25vw;grid-template-rows:1fr 25vh;padding:3vh 2.4vw 3vh}
+#stage{position:fixed;inset:0;display:grid;grid-template-columns:25vw 1fr 25vw;grid-template-rows:minmax(0,1fr) 25vh;padding:3vh 2.4vw 3vh}   /* minmax: a tall centre must not push the desk off the bottom, under the typed row */
 
 /* ===== user cards ===== */
 .card{grid-row:1 / span 2;align-self:center;position:relative;height:84vh;border-radius:3.2vh;padding:3vh 2.4vh;
@@ -117,6 +117,12 @@ body{background:
 .item .fresh{position:absolute;top:-.4vh;right:-.6vh;font-size:1.7vh;font-weight:900;padding:.2vh .8vh;border-radius:99px;background:var(--ok);color:#06101c;
  opacity:0;transition:opacity .8s;white-space:nowrap}
 .item.isnew .fresh{opacity:1}
+/* location UNKNOWN: shown in the owner's card head, never on the desk */
+.item .lost{position:absolute;top:-1.4vh;left:50%;transform:translateX(-50%);font-size:2.2vh;font-weight:900;padding:.2vh .9vh;border-radius:99px;
+ background:var(--pause);color:#06101c;white-space:nowrap;display:none}
+.item.isLost .lost{display:block}
+.item.isLost .tile{border-style:dashed;box-shadow:none;opacity:.6}
+.item.isLost .fresh{display:none}
 .item.pop .tile{animation:popin .9s cubic-bezier(.3,1.6,.5,1)}
 @keyframes popin{0%{transform:scale(0) rotate(-20deg);opacity:0}100%{transform:scale(1) rotate(0);opacity:1}}
 .item.held .tile{animation:held 1s ease-in-out infinite}
@@ -450,6 +456,18 @@ function renderCaption(st){
 
 /* ===================== items ===================== */
 const itemEls=new Map();let placedOnce=false;const HELD=/^(GRIPPER|ARM|HELD)$/i;
+const OWNER_CARD={U_A:'cardA',U_B:'cardB'};
+// UNKNOWN (or any place the stage has no spot for): not on the desk, which would contradict 「桌上目前沒有東西」
+function isLost(o){const loc=o.location||'';
+ return loc!=='Workbrench'&&loc!=='Place_L'&&loc!=='Place_R'&&!/^[AB][1-4]$/.test(loc)&&!HELD.test(loc)}
+// a lost item waits beside its owner's name, marked 「位置不明」; returns [x,y,scale]
+function lostAnchor(o,lostList){
+ const vh=innerHeight/100,c=$(OWNER_CARD[o.owner]);
+ const head=c.querySelector('.head').getBoundingClientRect(),who=c.querySelector('.head>div:last-child').getBoundingClientRect();
+ const mine=lostList.filter(x=>x.owner===o.owner),i=mine.indexOf(o),n=mine.length;
+ const s=Math.max(.45,Math.min(.8,(head.right-who.right-vh)/(n*13*vh))),step=13*vh*s;
+ return [head.right-step*(i+.5),head.top+head.height/2+vh,s];
+}
 function anchorFor(o,deskList){
  const loc=o.location||'';
  const slot=document.querySelector(`.slot[data-slot="${CSS.escape(loc)}"]`);
@@ -466,8 +484,10 @@ function anchorFor(o,deskList){
 const seenIds=new Set(),freshUntil=new Map();let objsPrimed=false;
 function renderItems(st,instant){
  const a=(S&&S.arm)||{},vh=innerHeight/100,now=Date.now();
- const deskList=OBJS.filter(o=>!/^[AB][1-4]$/.test(o.location||'')&&o.location!=='Place_L'&&o.location!=='Place_R'&&!HELD.test(o.location||''))
-  .sort((x,y)=>String(x.object_id).localeCompare(String(y.object_id)));
+ const byId=(x,y)=>String(x.object_id).localeCompare(String(y.object_id));
+ const lostList=OBJS.filter(o=>isLost(o)&&OWNER_CARD[o.owner]).sort(byId);
+ // the desk row: items on the Workbrench (+ a lost item nobody owns, still marked 「位置不明」)
+ const deskList=OBJS.filter(o=>o.location==='Workbrench'||(isLost(o)&&!OWNER_CARD[o.owner])).sort(byId);
  // shrink desk items when many share the desk (up to ~7 fit in one row)
  const dw=$('desk').getBoundingClientRect().width-(OBJS.some(x=>x.location==='Place_L'||x.location==='Place_R')?34:4)*vh;
  const deskScale=deskList.length?Math.min(1,dw/(deskList.length*13.5*vh)):1;
@@ -475,16 +495,17 @@ function renderItems(st,instant){
  for(const o of OBJS){
   keep.add(o.object_id);
   let e=itemEls.get(o.object_id);
-  if(!e){e=document.createElement('div');e.className='item';e.innerHTML=`<div class="tile"></div><div class="nm"></div><span class="fresh">新登記</span>`;
+  if(!e){e=document.createElement('div');e.className='item';e.innerHTML=`<div class="tile"></div><div class="nm"></div><span class="fresh">新登記</span><span class="lost">位置不明</span>`;
    e.style.transition='none';$('items').append(e);itemEls.set(o.object_id,e)}
   const col=UCOL[o.owner]||'var(--line)';
   if(e._sig!==o.name+col){e._sig=o.name+col;e.style.setProperty('--c',col);
    e.querySelector('.tile').innerHTML=svgUse(iconFor(o.object_id,o.name),col);e.querySelector('.nm').textContent=o.name}
-  const [x,y]=anchorFor(o,deskList);
+  const lost=lostList.includes(o),[x,y,ls]=lost?lostAnchor(o,lostList):anchorFor(o,deskList);
   if(instant||!placedOnce)e.style.transition='none';
   const moved=e._loc!==undefined&&e._loc!==o.location;
   e.style.left=x+'px';e.style.top=y+'px';
-  e.style.setProperty('--s',deskList.includes(o)?deskScale.toFixed(3):'1');
+  e.style.setProperty('--s',lost?ls.toFixed(3):deskList.includes(o)?deskScale.toFixed(3):'1');
+  e.classList.toggle('isLost',isLost(o));
   if(!seenIds.has(o.object_id)){seenIds.add(o.object_id);
    if(objsPrimed){freshUntil.set(o.object_id,now+6000);e.classList.add('pop');setTimeout(()=>e.classList.remove('pop'),1000)}}
   e.classList.toggle('isnew',(freshUntil.get(o.object_id)||0)>now);
@@ -495,7 +516,7 @@ function renderItems(st,instant){
  }
  for(const [id,e] of itemEls)if(!keep.has(id)){e.remove();itemEls.delete(id);seenIds.delete(id)}
  if(OBJS.length){placedOnce=true;objsPrimed=true}
- $('deskEmpty').style.display=OBJS.some(o=>o.location==='Workbrench')?'none':'';
+ $('deskEmpty').style.display=deskList.length?'none':'';
  $('zoneL').classList.toggle('show',OBJS.some(o=>o.location==='Place_L'));
  $('zoneR').classList.toggle('show',OBJS.some(o=>o.location==='Place_R'));
  // home markers: faint ghost where an item belongs but is not; "新家" when its home moved
