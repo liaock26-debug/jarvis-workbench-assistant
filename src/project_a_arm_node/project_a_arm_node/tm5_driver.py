@@ -1391,11 +1391,14 @@ class Tm5Driver(ArmHardwareDriver):
         for oid, d in self._identify([dets[i] for i in left], location, sigs, asked).items():
             recognized.append(oid)
             used.update(i for i in left if dets[i] is d)
-        # items this arm put here without knowing their look, then items registered from a photo (position only)
+        # items registered from a photo (position only), then items this arm put here without knowing their look.
+        # Jarvis saw the photo moments ago; the arm's memory may be old (people move things), so the photo wins,
+        # in the same order as the pick itself (_find_on_desk).  2026-12-21: a USB stick near the spot where the
+        # arm had once put the eraser was taken for the eraser and "not on the desk".
         with self._lock:
             mine = {o: {"xy_mm": p["center_mm"]} for o, p in self._placed.items()
                     if p["loc"] == location and o not in recognized and o not in sigs}
-        for given, own in ((mine, True), (hints, False)):
+        for given, own in ((hints, False), (mine, True)):
             left = [i for i in range(len(dets)) if i not in used]
             rows = [dets[i] for i in left]
             if own:

@@ -772,3 +772,20 @@ def test_a_slot_that_is_seen_to_be_taken_gets_nothing_on_top(make):
     assert ev["error"]["code"] == "WORKTOP_FULL" and r.ex.mode == "IDLE"
     assert r.world.where("CT01") == pytest.approx((133, 240), abs=1)
     assert tp.in_polygon(r.world.where("P01"), r.cfg["areas"]["A1"]["polygon"])
+
+
+def test_areas_store_finds_a_photo_item_lying_where_this_arm_once_put_another_one(make):
+    """2026-12-21 on the real arm: the arm had put the eraser on the desk, a person moved it away and laid a new
+    USB stick near that spot.  Jarvis had just seen the stick on a photo; that fresh position must win over the
+    arm's older memory of where it put the eraser (the pick itself already checks in this order)."""
+    r = make(level="areas", objects={"N03": item(452, 58, z=170, color=GREEN)})
+    r.driver._looks = json.loads(json.dumps(LOOKS))
+    r.driver._placed["CT01"] = {"loc": "Workbrench", "center_mm": [468, 72], "yaw_deg": 0.0, "length_mm": 40.0,
+                                "width_mm": 16.0}                     # put here by the arm, since moved away by hand
+    r.ex.known_locations["CT01"] = "Workbrench"
+    r.ex.inventory_catalog["N03"] = {"location": "Workbrench", "home_location": "A1"}
+    cmd = build_command("store", object_ids=["N03"])
+    cmd["hints"] = {"N03": {"name_en": "USB flash drive", "xy_mm": [455, 60], "yaw_deg": 80.0}}
+    ev = r.run(cmd, timeout=90)
+    assert store_of(ev) == {"N03": "A1"}, ev.get("store_result")
+    assert tp.in_polygon(r.world.where("N03"), r.cfg["areas"]["A1"]["polygon"])
