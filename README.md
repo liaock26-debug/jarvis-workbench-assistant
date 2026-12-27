@@ -301,6 +301,7 @@ Scenarios that need Gemini are skipped when there is no key. The vision tests al
 ├── scripts/                    start the demo, run scenarios, make the simulated video
 ├── experiments/                scripts and raw data behind the numbers in the report
 ├── config/                     cue lists and speaker settings
+├── vision_samples/             example bench photos for the vision tests
 └── docs/                       guides, interfaces, evidence, videos (mostly Chinese)
 ```
 
