@@ -73,7 +73,7 @@ source install/setup.bash
 python3 scripts/chat_demo.py
 ```
 
-首次 clone 可依 [README](../README.md#快速開始)先初始化示範 SQLite。控制室在 8765，Jarvis 在 8767，3D 模擬器在 8768。啟動器預設使用 ROS domain 88 和 SQLite 臨時副本。運行中的控制室可直接開啟，停止原啟動程序後可載入新版。
+首次 clone 可依 [README](QUICK_START_ZH.md)先初始化示範 SQLite。控制室在 8765，Jarvis 在 8767，3D 模擬器在 8768。啟動器預設使用 ROS domain 88 和 SQLite 臨時副本。運行中的控制室可直接開啟，停止原啟動程序後可載入新版。
 
 ```bash
 # 從另一個 Ubuntu-D 終端查詢預設示範。

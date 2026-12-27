@@ -1,0 +1,17 @@
+diff --git a/src/project_a_llm/project_a_llm/chat_node.py b/src/project_a_llm/project_a_llm/chat_node.py
+index 852fd85..275ceb8 100644
+--- a/src/project_a_llm/project_a_llm/chat_node.py
++++ b/src/project_a_llm/project_a_llm/chat_node.py
+@@ -811,6 +811,12 @@ class ChatNode(Node):
+             receipt = self.edit_record(args, actor, text, said_before)
+             emit_fn("action_result", action=action_name, result=receipt)
+             return receipt
++        if action_name == "place" and not args["item"].strip():
++            # "Put it on the left" moves whatever is in the gripper: ask its owner too when it is not the speaker's.
++            held = [obj for obj in self.inventory_lookup("", "", actor) if obj.get("location") == "GRIPPER"]
++            if len(held) == 1 and self.coordinator.foreign(actor, action_name, held):
++                args["item"] = held[0]["object_id"]
++                text = f"{text} {args['item']}"
+         if action_name in (*GATED_ACTIONS, "restore") and args["item"].strip():
+             # Ownership is decided here, before anything is dispatched, never by the model.
+             try:

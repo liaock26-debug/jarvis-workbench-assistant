@@ -8,3 +8,7 @@ __pycache__/
 docs/video/jarvis_voice_test*.mp4
 .env
 *.env
+
+# made by the experiments
+/experiments/figs/
+/experiments/calib_resid.json
