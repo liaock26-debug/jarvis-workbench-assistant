@@ -87,19 +87,20 @@ The main idea is in the blue boxes: **the language model may only ask for an act
 ### Asking the owner
 
 ```mermaid
-flowchart LR
-    R["Speaker wants an item"] --> O{"Speaker owns it, has a grant,<br/>or is returning it?"}
-    O -- yes --> G["🦾 Arm starts"]
-    O -- no --> P{"Owner heard in the last 180 s<br/>and has not said goodbye?"}
-    P -- yes --> V["Ask aloud<br/>wait 25 s"]
-    P -- no --> D["Ask on Discord<br/>wait up to 15 min"]
+flowchart TD
+    R(["Speaker wants an item"]) --> O["Does the speaker own it, hold a grant, or bring it back?"]
+    O -- "yes" --> G(["🦾 Arm starts"])
+    O -- "no" --> P["Was the owner heard in the last 180 s?"]
+    P -- "yes" --> V["🗣️ Ask aloud, wait 25 s"]
+    P -- "no, or said goodbye" --> D["💬 Ask on Discord, wait up to 15 min"]
     V -- "no answer" --> D
-    V -- "yes" --> T["Grant for one hand-over<br/>valid for 10 min"]
-    D -- "✅" --> T
-    T --> O
-    V -- "no" --> N["🛑 Arm does not move"]
-    D -- "❌ or silence" --> N
+    V -- "yes" --> T["✅ Grant: one hand-over, valid for 10 min"]
+    D -- "yes" --> T
+    V -- "no" --> N(["🛑 Arm does not move"])
+    D -- "no, or silence" --> N
+    T --> G
     style G fill:#0f766e,color:#ffffff,stroke:#0f766e
+    style T fill:#0f766e,color:#ffffff,stroke:#0f766e
     style N fill:#b91c1c,color:#ffffff,stroke:#b91c1c
 ```
 
