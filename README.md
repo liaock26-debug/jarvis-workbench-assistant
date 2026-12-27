@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://www.youtube.com/watch?v=pyMgUw82mr8"><img src="https://img.shields.io/badge/▶_Watch_the_demo_video-YouTube-FF0033?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the demo video on YouTube"></a>
+  <a href="https://www.youtube.com/watch?v=Ntl7830n5zY"><img src="https://img.shields.io/badge/▶_Watch_the_demo_video-YouTube-FF0033?style=for-the-badge&logo=youtube&logoColor=white" alt="Watch the demo video on YouTube"></a>
 </p>
 
 <p align="center">
@@ -47,7 +47,7 @@ We designed and built the whole loop for one TM5-900 arm and one PC: from the sp
 
 ## 🎬 On the real arm
 
-These are our three recorded runs from December 21, 2026. The clips are cut and sped up; the [video](https://www.youtube.com/watch?v=pyMgUw82mr8) shows them in full.
+These are our three recorded runs from December 21, 2026. The clips are cut and sped up; the [video](https://www.youtube.com/watch?v=Ntl7830n5zY) shows them in full.
 
 <table>
   <tr>
